@@ -513,6 +513,7 @@ impl<'h> VM<'h> {
     pub(crate) fn unsupported_frame_exit(&mut self, exit: FrameExit) -> RunError {
         let error = match &exit {
             FrameExit::Return(_) => unreachable!("return exits are handled above"),
+            FrameExit::DebugBreak => ExcType::not_implemented("breakpoint in a synchronous nested call"),
             FrameExit::ExternalCall { function_name, .. } => {
                 ExcType::not_implemented_synchronous_call("external function", function_name.as_str())
             }

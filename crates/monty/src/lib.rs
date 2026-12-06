@@ -65,6 +65,6 @@ pub use crate::{
         ReplResolveFutures, ReplStartError, detect_repl_continuation_mode,
     },
     run::MontyRun,
-    run_progress::{FunctionCall, NameLookup, OsCall, ResolveFutures, RunProgress},
+    run_progress::{Breakpoint, DebugFrame, FunctionCall, NameLookup, OsCall, ResolveFutures, RunProgress},
     source_nesting::source_within_nesting_bound,
 };

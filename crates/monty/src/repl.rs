@@ -1344,6 +1344,7 @@ fn build_repl_progress(
             repl.commit_executor(executor);
             Ok(ReplProgress::Complete { repl, value: obj })
         }
+        ConvertedExit::Breakpoint { .. } => unreachable!("REPL does not set breakpoints"),
         ConvertedExit::FunctionCall {
             function_name,
             args,

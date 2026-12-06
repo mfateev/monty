@@ -263,6 +263,7 @@ fn drive_to_resolve_futures(mut progress: RunProgress) -> (ResolveFutures, Vec<u
             RunProgress::OsCall(call) => {
                 panic!("unexpected OsCall: {:?}", call.function_call.name());
             }
+            RunProgress::Breakpoint(_) => panic!("unexpected debugger breakpoint"),
         }
     }
 }
@@ -1278,6 +1279,7 @@ fn drive_collecting_calls(mut progress: RunProgress) -> (ResolveFutures, Vec<(u3
             RunProgress::OsCall(call) => {
                 panic!("unexpected OsCall: {:?}", call.function_call.name());
             }
+            RunProgress::Breakpoint(_) => panic!("unexpected debugger breakpoint"),
         }
     }
 }

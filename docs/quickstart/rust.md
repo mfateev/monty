@@ -260,6 +260,29 @@ The built-in `errno` module is available without an import handler and uses Linu
 `from errno import ENOENT, errorcode` provides the constant and its reverse name, `errorcode[ENOENT] == 'ENOENT'`.
 See [errno limitations](../limitations/errno.md) for differences from host CPython.
 
+### Debugger breakpoints
+
+Use [`MontyRun::set_breakpoint`](../api/rust/monty.md#montyrun) before `start` to stop before a source line executes.
+The stop contains stack frames and exported copies of locals and globals.
+Call `resume` to continue through the existing execution flow:
+
+```rust
+use monty::{MontyRun, RunProgress};
+use monty_types::{CompileOptions, MontyObject, PrintWriter, ResourceTracker};
+
+let mut runner = MontyRun::new("x = 1\ny = x + 1\ny".to_owned(), "debug.py", vec![], CompileOptions::default()).unwrap();
+assert!(runner.set_breakpoint(2));
+
+let progress = runner.start(vec![], ResourceTracker::default(), PrintWriter::Disabled).unwrap();
+let RunProgress::Breakpoint(stop) = progress else { panic!("expected breakpoint") };
+assert_eq!(stop.frames.len(), 1);
+assert_eq!(stop.position.filename, "debug.py");
+let result = stop.resume(PrintWriter::Disabled).unwrap().into_complete().unwrap();
+assert_eq!(result, MontyObject::int(2));
+```
+
+See [debugging](../debugging.md) for the stop's fields and scope.
+
 ### Resource limits
 
 ```rust

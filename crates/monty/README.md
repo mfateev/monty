@@ -71,6 +71,10 @@ let err = runner.run(vec![], ResourceTracker::new(limits), PrintWriter::Stdout).
 assert!(err.to_string().contains("feed time limit exceeded"));
 ```
 
+## Debugging
+
+For an in-process debug session, call `MontyRun::set_breakpoint` with a one-based source line, then `start`. A `RunProgress::Breakpoint` contains the stopped source position, stack frames, and exported copies of locals and globals. Call `Breakpoint::resume` to continue. See the [debugging guide](../../docs/debugging.md) for an example and scope.
+
 ## External functions and snapshotting
 
 The defining feature of the crate: instead of running to completion, `MontyRun::start` returns a `RunProgress` that pauses execution whenever the sandboxed code calls a function provided by the host. The host runs the real function (an API call, a database query, an LLM tool) and resumes with the result:

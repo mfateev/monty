@@ -35,6 +35,7 @@ nav:
       - Resource Limits: 'resource-limits.md'
       - Filesystem Access: 'filesystem.md'
       - Snapshots: 'snapshots.md'
+      - Debugging: 'debugging.md'
       - Type Checking: 'type-checking.md'
   - Reference:
       - Comparison to Alternatives: 'alternatives.md'

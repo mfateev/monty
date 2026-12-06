@@ -72,6 +72,7 @@ use crate::{
     parse::CodeRange,
     py_value::PyValue,
     run::{Program, SessionTables, VmEnv},
+    run_progress::DebugFrame,
     types::{
         Dict, PyTrait, SessionRandom,
         file::{
@@ -185,6 +186,8 @@ macro_rules! handle_call_result {
 
 /// Result of VM execution.
 pub enum FrameExit {
+    /// Execution stopped before a source line selected by the debugger.
+    DebugBreak,
     /// Execution completed successfully with a return value.
     Return(Value),
 
@@ -310,7 +313,7 @@ impl<C: ContainsHeap> DropWithContext<C> for FrameExit {
                 release_pending_effect(effect, heap);
             }
             Self::AttrLookup { effect, .. } => effect.drop_with(heap),
-            Self::ResolveFutures(_) | Self::NameLookup { .. } => {}
+            Self::ResolveFutures(_) | Self::NameLookup { .. } | Self::DebugBreak => {}
         }
     }
 }
@@ -693,6 +696,8 @@ impl CallFrame<'_> {
 /// the turn's references while keeping its completed changes.
 #[derive(Debug)]
 pub struct VMSnapshot {
+    /// Last debug frame depth, line, and instruction offset visited.
+    debug_last_line: Option<(usize, u32, usize)>,
     /// Operand stack — locals and operands interleaved per frame.
     ///
     /// Each function frame's locals occupy `stack[frame.stack_base..frame.stack_base + frame.locals_count]`,
@@ -774,6 +779,7 @@ impl VMSnapshot {
 /// The instruction pointer (IP) lives in each `CallFrame`, not here,
 /// to avoid sync bugs on call/return.
 pub struct VM<'h> {
+    debug_last_line: Option<(usize, u32, usize)>,
     /// Operand stack — locals and operands interleaved per frame.
     ///
     /// Each function frame's locals occupy `stack[frame.stack_base..frame.stack_base + frame.locals_count]`,
@@ -909,6 +915,35 @@ pub struct VM<'h> {
 }
 
 impl<'h> VM<'h> {
+    pub(crate) fn debug_frames(&self) -> Vec<DebugFrame> {
+        self.suspended_frames
+            .iter()
+            .chain([&self.current_frame])
+            .enumerate()
+            .map(|(index, frame)| {
+                let function_name = frame.function_id.map_or_else(
+                    || "<module>".to_owned(),
+                    |id| {
+                        self.interns
+                            .get_str(self.interns.get_function(id).name.name_id)
+                            .to_owned()
+                    },
+                );
+                let offset = if index == self.suspended_frames.len() {
+                    frame.ip
+                } else {
+                    frame.ip.saturating_sub(1)
+                };
+                let position = self
+                    .code_position(frame.code, offset)
+                    .unwrap_or_else(monty_types::SourceRange::unknown);
+                DebugFrame {
+                    function_name,
+                    position,
+                }
+            })
+            .collect()
+    }
     /// Creates a new VM ready to run `program`'s module code.
     ///
     /// The global-name map is borrowed mutably; committed intern entries and
@@ -922,6 +957,7 @@ impl<'h> VM<'h> {
     ) -> Self {
         let SessionTables { global_names, interns } = tables;
         Self {
+            debug_last_line: None,
             stack: Vec::with_capacity(64),
             globals: &mut state.globals,
             current_frame: CallFrame::new_module(&program.module_code, 0),
@@ -999,6 +1035,7 @@ impl<'h> VM<'h> {
             .unwrap_or_else(|| CallFrame::new_parked(&program.module_code));
 
         Self {
+            debug_last_line: snapshot.debug_last_line,
             stack: snapshot.stack,
             globals: &mut state.globals,
             current_frame,
@@ -1053,6 +1090,7 @@ impl<'h> VM<'h> {
         // An unfinished import must keep its cache entry while its frame is suspended.
         self.may_have_unfinished_imports = false;
         VMSnapshot {
+            debug_last_line: self.debug_last_line,
             // Move values directly — no clone, no refcount increment needed
             // (the VM owned them, now the snapshot owns them)
             stack: mem::take(&mut self.stack),
@@ -1306,6 +1344,38 @@ impl<'h> VM<'h> {
         let mut countdown = CHECK_INTERVAL;
 
         loop {
+            // This branch is absent from ordinary runs. A debug run stops before
+            // the first instruction on a selected source line.
+            if !self.env.debug_breakpoints.is_empty()
+                && !self.current_frame.should_return
+                && !self.suspended_frames.iter().any(|frame| frame.should_return)
+            {
+                let line = self
+                    .current_frame
+                    .code
+                    .location_for_offset(self.current_frame.ip)
+                    .and_then(|entry| {
+                        let range = entry.range();
+                        (self.interns.get_filename(range.filename) == self.env.script_name)
+                            .then(|| self.env.debug_source.as_bytes().get(..range.start_byte as usize))
+                            .flatten()
+                            .and_then(|prefix| u32::try_from(bytecount::count(prefix, b'\n')).ok()?.checked_add(1))
+                    });
+                if let Some(line) = line {
+                    let depth = self.suspended_frames.len();
+                    let ip = self.current_frame.ip;
+                    let entered_line = self.debug_last_line.is_none_or(|(last_depth, last_line, last_ip)| {
+                        depth != last_depth || line != last_line || ip < last_ip
+                    });
+                    self.debug_last_line = Some((depth, line, ip));
+                    if entered_line && self.env.debug_breakpoints.contains(&line) {
+                        self.instruction_ip = ip;
+                        return Ok(FrameExit::DebugBreak);
+                    }
+                } else {
+                    self.debug_last_line = None;
+                }
+            }
             // One decrement-and-branch per instruction; the periodic work
             // runs every `CHECK_INTERVAL`-th, outlined to keep the hot loop
             // small. GC triggering is allocation-count-based (intervals in

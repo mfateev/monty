@@ -561,6 +561,7 @@ fn run_until_complete(
                 RunProgress::FunctionCall(call) => call.abort(exc, PrintWriter::Stdout),
                 RunProgress::NameLookup(lookup) => lookup.abort(exc, PrintWriter::Stdout),
                 RunProgress::ResolveFutures(state) => state.abort(exc, PrintWriter::Stdout),
+                RunProgress::Breakpoint(_) => unreachable!("CLI does not set breakpoints"),
                 RunProgress::Complete(_) => unreachable!("only suspensions are counted"),
             }
             .map_err(|err| format!("{err}"))?;
@@ -568,6 +569,7 @@ fn run_until_complete(
         }
         match progress {
             RunProgress::Complete(value) => return Ok(value),
+            RunProgress::Breakpoint(_) => unreachable!("CLI does not set breakpoints"),
             RunProgress::FunctionCall(call) => {
                 let return_value = resolve_external_call(&call.function_name, &call.args)?;
                 progress = call
@@ -653,6 +655,7 @@ impl SuspensionBudget {
             RunProgress::OsCall(call) => call.tracker().max_suspensions(),
             RunProgress::NameLookup(lookup) => lookup.tracker().max_suspensions(),
             RunProgress::ResolveFutures(state) => state.tracker().max_suspensions(),
+            RunProgress::Breakpoint(_) => unreachable!("CLI does not set breakpoints"),
             // never counted, so the value is immaterial
             RunProgress::Complete(_) => DEFAULT_MAX_SUSPENSIONS,
         };

@@ -1,6 +1,6 @@
 //! This module defines the public types returned by [`MontyRun::start()`](crate::MontyRun::start)
 //! and their resume methods. Each variant of [`RunProgress`] wraps a dedicated struct
-//! (`FunctionCall`, `OsCall`, `NameLookup`, `ResolveFutures`) that carries only the
+//! (`Breakpoint`, `FunctionCall`, `OsCall`, `NameLookup`, `ResolveFutures`) that carries only the
 //! fields and resume methods relevant to that suspension point.
 //!
 //! The internal [`Snapshot`] type is `pub(crate)` — callers interact exclusively with
@@ -37,6 +37,8 @@ use crate::{
 /// Deserialization requires trusted, unmodified state; see [`crate::Dump::load`].
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum RunProgress {
+    /// Execution stopped before a debugger breakpoint line.
+    Breakpoint(Breakpoint),
     /// Execution paused at an external function call, or a method call on a
     /// host object (`object_id` set).
     FunctionCall(FunctionCall),
@@ -55,6 +57,9 @@ impl RunProgress {
     /// execution has completed.
     pub(crate) fn heap_and_interns(&mut self) -> Option<(&mut Heap, &mut Interns)> {
         match self {
+            Self::Breakpoint(Breakpoint { snapshot, .. }) => {
+                Some((&mut snapshot.heap.heap, &mut snapshot.executor.tables.interns))
+            }
             Self::FunctionCall(FunctionCall { snapshot, .. })
             | Self::OsCall(OsCall { snapshot, .. })
             | Self::NameLookup(NameLookup { snapshot, .. }) => {
@@ -110,6 +115,50 @@ impl RunProgress {
             Self::NameLookup(lookup) => Some(lookup),
             _ => None,
         }
+    }
+
+    /// Consumes the progress if execution stopped at a breakpoint.
+    #[must_use]
+    pub fn into_breakpoint(self) -> Option<Breakpoint> {
+        if let Self::Breakpoint(stop) = self {
+            Some(stop)
+        } else {
+            None
+        }
+    }
+}
+
+/// A source frame visible while execution is stopped at a breakpoint.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DebugFrame {
+    pub function_name: String,
+    pub position: SourceRange,
+}
+
+/// Read-only state captured before executing a breakpoint line.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct Breakpoint {
+    pub position: SourceRange,
+    pub frames: Vec<DebugFrame>,
+    pub locals: MontyObject,
+    pub globals: MontyObject,
+    snapshot: Snapshot,
+}
+
+impl Breakpoint {
+    /// Continues execution after inspection. The breakpoint can fire again
+    /// if control later returns to the same line.
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "method pointer is not lifetime-general enough"
+    )]
+    pub fn resume(self, print: PrintWriter<'_>) -> Result<RunProgress, MontyException> {
+        let Snapshot {
+            executor,
+            vm_state,
+            heap,
+        } = self.snapshot;
+        resume_run(executor, vm_state, heap, print, |vm| vm.run_external())
     }
 }
 
@@ -1056,6 +1105,12 @@ impl ExtFunctionResultExt for ExtFunctionResult {}
 /// and `StringId`s. It exists to separate the conversion phase (needs `&mut VM`)
 /// from the snapshot/progress construction phase (needs owned `Heap`).
 pub(crate) enum ConvertedExit {
+    Breakpoint {
+        position: SourceRange,
+        frames: Vec<DebugFrame>,
+        locals: MontyObject,
+        globals: MontyObject,
+    },
     /// Execution completed with a final result.
     Complete(MontyObject),
     /// External function call, or a host-routed method call (`object_id`
@@ -1118,6 +1173,26 @@ pub(crate) fn convert_frame_exit(result: RunResult<FrameExit>, vm: &mut VM<'_>) 
     // `instruction_ip` still names the opcode that suspended, so the current
     // position is the suspending expression for every exit but `ResolveFutures`.
     match result {
+        Ok(FrameExit::DebugBreak) => {
+            let position = vm.suspension_position();
+            let frames = vm.debug_frames();
+            let values = (|| {
+                let locals = vm.locals_dict()?;
+                let locals = vm.export_on_clock(|vm| MontyObject::export_read_only(locals, vm))?;
+                let globals = vm.snapshot_globals()?;
+                let globals = vm.export_on_clock(|vm| MontyObject::export_read_only(Value::Ref(globals), vm))?;
+                Ok::<_, RunError>((locals, globals))
+            })();
+            match values {
+                Ok((locals, globals)) => ConvertedExit::Breakpoint {
+                    position,
+                    frames,
+                    locals,
+                    globals,
+                },
+                Err(err) => ConvertedExit::Error(err),
+            }
+        }
         Ok(FrameExit::Return(value)) => match vm.export_on_clock(|vm| MontyObject::export(value, vm)) {
             Ok(obj) => ConvertedExit::Complete(obj),
             Err(err) => ConvertedExit::Error(err),
@@ -1270,6 +1345,18 @@ pub(crate) fn build_run_progress(
     }
 
     match converted {
+        ConvertedExit::Breakpoint {
+            position,
+            frames,
+            locals,
+            globals,
+        } => Ok(RunProgress::Breakpoint(Breakpoint {
+            position,
+            frames,
+            locals,
+            globals,
+            snapshot: new_snapshot!(),
+        })),
         ConvertedExit::FunctionCall {
             function_name,
             args,

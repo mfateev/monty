@@ -1984,6 +1984,7 @@ fn run_mount_fs_iter_loop(
 
         match progress {
             RunProgress::Complete(result) => return Ok(result),
+            RunProgress::Breakpoint(_) => panic!("unexpected debugger breakpoint in mount-fs test"),
             RunProgress::FunctionCall(call) => {
                 // No external function calls expected in mount-fs tests.
                 panic!("unexpected FunctionCall in mount-fs test: {}", call.function_name);
@@ -2051,6 +2052,7 @@ fn run_iter_loop(exec: MontyRun, limits: ResourceLimits) -> Result<MontyObject, 
 
         match progress {
             RunProgress::Complete(result) => return Ok(result),
+            RunProgress::Breakpoint(_) => panic!("unexpected debugger breakpoint in datatest"),
             RunProgress::FunctionCall(call) => {
                 // Method calls on host-backed objects are routed by the
                 // receiver uuid; unknown methods return AttributeError, and

@@ -37,12 +37,13 @@ impl<'a> SnapshotDumpRef<'a> {
 
 impl Serialize for SnapshotDumpRef<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_struct("VMSnapshot", 11)?;
+        let mut map = serializer.serialize_struct("VMSnapshot", 12)?;
         map.serialize_field("stack", &self.snapshot.stack)?;
         map.serialize_field("globals", &self.state.globals)?;
         map.serialize_field("frames", &self.snapshot.frames)?;
         map.serialize_field("exception_stack", &self.snapshot.exception_stack)?;
         map.serialize_field("instruction_ip", &self.snapshot.instruction_ip)?;
+        map.serialize_field("debug_last_line", &self.snapshot.debug_last_line)?;
         map.serialize_field("scheduler", &self.snapshot.scheduler)?;
         map.serialize_field("pending_effect", &self.snapshot.pending_effect)?;
         map.serialize_field("pending_lookup_effect", &self.snapshot.pending_lookup_effect)?;
@@ -62,6 +63,8 @@ struct DumpedExecution {
     frames: Vec<SerializedFrame>,
     exception_stack: Vec<CaughtException>,
     instruction_ip: usize,
+    #[serde(default)]
+    debug_last_line: Option<(usize, u32, usize)>,
     scheduler: Scheduler,
     pending_effect: Option<PendingEffect>,
     pending_lookup_effect: Option<super::PendingLookupEffect>,
@@ -85,6 +88,7 @@ impl From<DumpedExecution> for SuspendedExecution {
                 frames: dump.frames,
                 exception_stack: dump.exception_stack,
                 instruction_ip: dump.instruction_ip,
+                debug_last_line: dump.debug_last_line,
                 scheduler: dump.scheduler,
                 pending_effect: dump.pending_effect,
                 pending_lookup_effect: dump.pending_lookup_effect,

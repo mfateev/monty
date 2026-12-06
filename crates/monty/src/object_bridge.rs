@@ -52,6 +52,9 @@ pub(crate) trait MontyObjectExt: Sized {
     /// callers outside the run loop wrap it in [`VM::export_on_clock`].
     fn export(value: Value, vm: &mut VM<'_>) -> RunResult<Self>;
 
+    /// Exports a debugger view without invoking user-defined `__repr__` methods.
+    fn export_read_only(value: Value, vm: &mut VM<'_>) -> RunResult<Self>;
+
     /// Imports this value into the heap. Fails with `InvalidInputError` on
     /// output-only nodes (`Repr`, `Cycle`), on a sandbox class or instance
     /// whose sandbox object no longer exists, and on malformed input; a
@@ -62,6 +65,13 @@ pub(crate) trait MontyObjectExt: Sized {
 impl MontyObjectExt for MontyObject {
     fn export(value: Value, vm: &mut VM<'_>) -> RunResult<Self> {
         let mut exporter = GraphExporter::new();
+        let root = exporter.push_owned(value, vm);
+        let graph = exporter.finish(vm)?;
+        Ok(unstable::object_from_graph(graph, root).expect("exported root is valid"))
+    }
+
+    fn export_read_only(value: Value, vm: &mut VM<'_>) -> RunResult<Self> {
+        let mut exporter = GraphExporter::new_read_only();
         let root = exporter.push_owned(value, vm);
         let graph = exporter.finish(vm)?;
         Ok(unstable::object_from_graph(graph, root).expect("exported root is valid"))
@@ -115,6 +125,7 @@ impl MontyGraphExt for MontyGraph {
 /// argument of a call. One exporter per message is what lets an object
 /// reachable from two arguments cross once.
 pub(crate) struct GraphExporter {
+    allow_user_repr: bool,
     /// The arena under construction.
     graph: MontyGraph,
     /// The node of every finished heap object, reused on a second reference.
@@ -134,11 +145,19 @@ pub(crate) struct GraphExporter {
 impl GraphExporter {
     pub(crate) fn new() -> Self {
         Self {
+            allow_user_repr: true,
             graph: MontyGraph::new(),
             memo: AHashMap::new(),
             in_progress: AHashSet::new(),
             pinned: Vec::new(),
             error: None,
+        }
+    }
+
+    fn new_read_only() -> Self {
+        Self {
+            allow_user_repr: false,
+            ..Self::new()
         }
     }
 
@@ -523,6 +542,9 @@ impl GraphExporter {
     /// error is stashed for [`finish`](Self::finish) instead, and after one no
     /// further `__repr__` runs.
     fn repr_node(&mut self, value: &Value, vm: &mut VM<'_>) -> MontyNode {
+        if !self.allow_user_repr {
+            return MontyNode::Repr(format!("<{} object>", value.py_type_name(vm)));
+        }
         if self.error.is_some() {
             MontyNode::Repr(String::new())
         } else {

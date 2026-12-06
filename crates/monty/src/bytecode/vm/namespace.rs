@@ -320,7 +320,7 @@ impl<'h> VM<'h> {
     }
 
     /// A fresh dict of the bound module globals, for `locals()` at module scope.
-    fn snapshot_globals(&mut self) -> RunResult<HeapId> {
+    pub(crate) fn snapshot_globals(&mut self) -> RunResult<HeapId> {
         let dict_id = self.heap.allocate(HeapData::Dict(Dict::new()));
         // Owned by the guard until every entry is in, so a failed insert frees it.
         let mut dict_guard = DropGuard::new(Value::Ref(dict_id), self);

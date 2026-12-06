@@ -62,6 +62,18 @@ pub struct MontyRun {
 }
 
 impl MontyRun {
+    /// Adds a one-based source line breakpoint for iterative execution.
+    /// Breakpoints are checked only by [`Self::start`], and do not affect `run`.
+    pub fn set_breakpoint(&mut self, line: u32) -> bool {
+        if line == 0 {
+            return false;
+        }
+        if !self.executor.program.debug_breakpoints.contains(&line) {
+            self.executor.program.debug_breakpoints.push(line);
+        }
+        true
+    }
+
     /// Creates a new run snapshot by parsing the given code.
     ///
     /// This only parses and prepares the code - no heap or namespaces are created yet.
@@ -127,7 +139,10 @@ impl MontyRun {
     /// Executes the code and returns both the result and reference count data, used for testing only.
     #[cfg(feature = "ref-count-return")]
     pub fn run_ref_counts(&mut self, inputs: Vec<MontyObject>) -> Result<RefCountOutput, MontyException> {
-        self.executor.run_ref_counts(inputs)
+        let breakpoints = mem::take(&mut self.executor.program.debug_breakpoints);
+        let result = self.executor.run_ref_counts(inputs);
+        self.executor.program.debug_breakpoints = breakpoints;
+        result
     }
 
     /// Executes the code and returns reference count data while using a custom tracker, used for testing only.
@@ -137,7 +152,10 @@ impl MontyRun {
         inputs: Vec<MontyObject>,
         resource_tracker: ResourceTracker,
     ) -> Result<RefCountOutput, MontyException> {
-        self.executor.run_ref_counts_with_tracker(inputs, resource_tracker)
+        let breakpoints = mem::take(&mut self.executor.program.debug_breakpoints);
+        let result = self.executor.run_ref_counts_with_tracker(inputs, resource_tracker);
+        self.executor.program.debug_breakpoints = breakpoints;
+        result
     }
 
     /// Executes the code to completion assuming not external functions or snapshotting.
@@ -158,7 +176,10 @@ impl MontyRun {
         resource_tracker: ResourceTracker,
         print: PrintWriter<'_>,
     ) -> Result<MontyObject, MontyException> {
-        self.executor.run(inputs, resource_tracker, print)
+        let breakpoints = mem::take(&mut self.executor.program.debug_breakpoints);
+        let result = self.executor.run(inputs, resource_tracker, print);
+        self.executor.program.debug_breakpoints = breakpoints;
+        result
     }
 
     /// Executes the code to completion with no resource limits specified (will use the default),
@@ -254,6 +275,9 @@ pub(crate) struct SessionTables {
 /// Separate from [`SessionTables`] so global names can grow without moving the module's code.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Program {
+    /// Source lines at which an opt-in debug run stops before execution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) debug_breakpoints: Vec<u32>,
     /// Immutable module bytecode, shared by runner clones and borrowed by module frames.
     pub(crate) module_code: Arc<Code>,
     /// Source code for error reporting (extracting preview lines for
@@ -290,6 +314,8 @@ pub(crate) struct Program {
 /// values derive from the executor. Borrows rather than clones: a VM is
 /// built per run, so this must not allocate.
 pub(crate) struct VmEnv<'h> {
+    pub(crate) debug_breakpoints: &'h [u32],
+    pub(crate) debug_source: &'h str,
     /// Working directory the run started in; `__file__` is `script_name`'s
     /// final component placed under it, unaffected by a later `os.chdir`.
     pub(crate) initial_cwd: &'h str,
@@ -329,6 +355,8 @@ impl Default for VmEnv<'static> {
         Self {
             initial_cwd: DEFAULT_CWD,
             script_name: "",
+            debug_breakpoints: &[],
+            debug_source: "",
             assert_repr_max_bytes: AssertMessageAnnotations::DEFAULT_MAX_BYTES.get(),
             options: CompileOptions::default(),
             os_policy: &DEFAULT_OS_POLICY,
@@ -389,6 +417,7 @@ impl Executor {
                 interns,
             },
             program: Program {
+                debug_breakpoints: Vec::new(),
                 module_code: Arc::new(module_code),
                 code: Arc::from(code),
                 input_slots: Vec::new(),
@@ -446,6 +475,7 @@ impl Executor {
                 interns: interns.take(),
             },
             program: Program {
+                debug_breakpoints: Vec::new(),
                 module_code: Arc::new(module_code),
                 code,
                 input_slots,
@@ -532,6 +562,7 @@ impl Executor {
                 module_code: Arc::new(module_code),
                 code: Arc::from(code),
                 input_slots: vec![args_slot],
+                debug_breakpoints: Vec::new(),
                 assert_repr_max_bytes: options.assert_message_annotations.max_bytes(),
                 options,
                 os_policy: Arc::clone(session.os_policy),
@@ -702,6 +733,8 @@ impl Program {
     /// Builds the [`VmEnv`] a VM run from this program starts with.
     pub(crate) fn vm_env(&self) -> VmEnv<'_> {
         VmEnv {
+            debug_breakpoints: &self.debug_breakpoints,
+            debug_source: &self.code,
             initial_cwd: &self.cwd,
             script_name: &self.script_name,
             assert_repr_max_bytes: self.assert_repr_max_bytes,
@@ -715,6 +748,7 @@ impl Program {
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
         Self {
+            debug_breakpoints: Vec::new(),
             module_code: Arc::new(Code::empty()),
             code: Arc::from(""),
             input_slots: Vec::new(),
@@ -818,6 +852,7 @@ pub(crate) fn frame_exit_to_object(frame_exit_result: RunResult<FrameExit>, vm: 
     };
     let error: RunError = match &exit {
         FrameExit::Return(_) => unreachable!("returns are handled above"),
+        FrameExit::DebugBreak => unreachable!("standard execution has no breakpoints"),
         FrameExit::ExternalCall { function_name, .. } => ExcType::not_implemented(format!(
             "External function '{}' not implemented with standard execution",
             function_name.as_str()
