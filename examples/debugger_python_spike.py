@@ -19,6 +19,13 @@ def main() -> None:
     assert session.current()['kind'] == 'breakpoint'
 
     assert session.resume() == {'kind': 'complete', 'value': 2}
+
+    failed = DebugSession('def fail():\n    return 1 / 0\nfail()', script_name='spike.py')
+    error = failed.start()
+    assert error['kind'] == 'error'
+    assert error['exception_type'] == 'ZeroDivisionError'
+    assert error['location']['filename'] == 'spike.py'
+    assert error['location']['line'] == 2
     print('Python debugger spike passed')
 
 

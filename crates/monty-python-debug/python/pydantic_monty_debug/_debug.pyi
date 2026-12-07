@@ -22,6 +22,21 @@ class CompleteEvent(TypedDict):
     kind: Literal['complete']
     value: Any
 
+class ErrorFrame(TypedDict):
+    filename: str
+    function_name: str
+    line: int
+    column: int
+    end_line: int
+    end_column: int
+
+class ErrorEvent(TypedDict):
+    kind: Literal['error']
+    exception_type: str
+    message: str | None
+    location: ErrorFrame | None
+    frames: list[ErrorFrame]
+
 class FunctionCallEvent(TypedDict):
     kind: Literal['function_call']
     function_name: str
@@ -49,7 +64,15 @@ class ResolveFuturesEvent(TypedDict):
     pending_call_ids: list[int]
     position: SourcePosition
 
-DebugEvent = BreakpointEvent | CompleteEvent | FunctionCallEvent | NameLookupEvent | OsCallEvent | ResolveFuturesEvent
+DebugEvent = (
+    BreakpointEvent
+    | CompleteEvent
+    | ErrorEvent
+    | FunctionCallEvent
+    | NameLookupEvent
+    | OsCallEvent
+    | ResolveFuturesEvent
+)
 
 class DebugSession:
     """One in-process Monty run with source breakpoints."""

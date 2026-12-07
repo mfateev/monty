@@ -20,7 +20,7 @@ session = DebugSession("x = 1\ny = host(x)\ny", script_name="example.py", inputs
 session.set_breakpoint(2)
 
 event = session.start()
-while event["kind"] != "complete":
+while event["kind"] not in {"complete", "error"}:
     if event["kind"] == "breakpoint":
         print(event["position"], event["frames"])
         print(event["locals"], event["globals"])
@@ -31,7 +31,10 @@ while event["kind"] != "complete":
         event = session.resume_undefined()
     else:
         raise RuntimeError(f"Unhandled event: {event['kind']}")
-print(event["value"])
+if event["kind"] == "error":
+    print(event["exception_type"], event["message"], event["location"])
+else:
+    print(event["value"])
 ```
 
 `set_breakpoint` takes a one-based line and returns `False` for zero.
@@ -41,6 +44,8 @@ For a name lookup, `resume(None)` resolves the name to Python `None`; `resume_un
 For an OS call, `resume_undefined()` applies Monty's usual no-handler behavior.
 `resume_error(exception)` raises a host exception inside the sandbox at a host suspension.
 `resume_pending()` turns a function call into a pending future; `resume_futures({call_id: result})` settles futures.
+An unhandled sandbox exception returns a terminal `error` event with Monty traceback frames; `location` is the
+innermost frame and includes a one-based source line and column.
 
 Breakpoint events contain `position` with a filename and UTF-8 byte offsets, `frames` from outermost to current, and
 detached copies of `locals` and `globals` converted to Python values.

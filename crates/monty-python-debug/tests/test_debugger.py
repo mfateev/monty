@@ -79,13 +79,36 @@ def test_host_function_call_is_explicit() -> None:
 def test_missing_name_and_host_error() -> None:
     missing = DebugSession('missing')
     assert missing.start()['kind'] == 'name_lookup'
-    with pytest.raises(NameError):
-        missing.resume_undefined()
+    missing_error = missing.resume_undefined()
+    assert missing_error['kind'] == 'error'
+    assert missing_error['exception_type'] == 'NameError'
+    assert missing_error['location']['line'] == 1
+    assert missing.current() == missing_error
 
     host = DebugSession('host()', inputs={'host': lambda: None})
     assert host.start()['kind'] == 'function_call'
-    with pytest.raises(ValueError, match='boom'):
-        host.resume_error(ValueError('boom'))
+    host_error = host.resume_error(ValueError('boom'))
+    assert host_error['kind'] == 'error'
+    assert host_error['exception_type'] == 'ValueError'
+    assert host_error['message'] == 'boom'
+    assert host_error['location']['line'] == 1
+
+
+def test_terminal_error_has_innermost_source_line() -> None:
+    session = DebugSession('def fail():\n    return 1 / 0\nfail()', script_name='errors.py')
+    assert session.set_breakpoint(2)
+    assert session.start()['kind'] == 'breakpoint'
+    event = session.resume()
+    assert event['kind'] == 'error'
+    assert event['exception_type'] == 'ZeroDivisionError'
+    assert event['location'] == event['frames'][-1]
+    assert event['location']['filename'] == 'errors.py'
+    assert event['location']['function_name'] == 'fail'
+    assert event['location']['line'] == 2
+    assert event['location']['column'] >= 1
+    assert [frame['function_name'] for frame in event['frames']] == ['<module>', 'fail']
+    with pytest.raises(RuntimeError, match='complete'):
+        session.resume()
 
 
 def test_pending_host_result() -> None:
@@ -101,8 +124,10 @@ def test_pending_host_result() -> None:
 def test_unhandled_os_call_denies_access() -> None:
     session = DebugSession("open('/tmp/x')")
     assert session.start()['kind'] == 'os_call'
-    with pytest.raises(PermissionError, match='Permission denied'):
-        session.resume_undefined()
+    error = session.resume_undefined()
+    assert error['kind'] == 'error'
+    assert error['exception_type'] == 'PermissionError'
+    assert error['location']['line'] == 1
 
 
 def test_lifecycle_and_bounds() -> None:

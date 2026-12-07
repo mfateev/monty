@@ -458,6 +458,19 @@ event = session.resume()
 assert event == {'kind': 'complete', 'value': 2}
 ```
 
+An unhandled sandbox error is a terminal event with its Monty traceback and source line:
+
+```python test="skip"
+from pydantic_monty_debug import DebugSession
+
+failed = DebugSession('def fail():\n    return 1 / 0\nfail()', script_name='example.py')
+error = failed.start()
+assert error['kind'] == 'error'
+assert error['exception_type'] == 'ZeroDivisionError'
+assert error['location']['filename'] == 'example.py'
+assert error['location']['line'] == 2
+```
+
 See [debugging](../debugging.md) for the execution model and the [Python debugger reference](../api/python/debugger.md)
 for every method and event field.
 

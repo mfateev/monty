@@ -25,7 +25,9 @@ no greater than 1,000,000,000 seconds.
 | `resume_pending() -> DebugEvent`                        | Turn a function call into a pending future.                                                                 |
 | `resume_futures(results: dict[int, Any]) -> DebugEvent` | Settle the listed call IDs; exception values become sandbox errors.                                         |
 
-Every method that continues execution returns the next event or raises the corresponding sandbox exception.
+Every method that continues execution returns the next event; an unhandled sandbox exception produces an `error`
+event.
+Source compilation and Python-to-Monty input conversion can still raise Python exceptions before execution starts.
 Use `resume(None)` to supply Python `None` as a host result.
 The application handles host calls itself; a captured callable in `inputs` is not invoked automatically.
 A complete session cannot resume.
@@ -41,6 +43,7 @@ At a breakpoint, the range identifies the next instruction on that line and can 
 | ----------------- | -------------------------------------------------------- |
 | `breakpoint`      | `position`, `frames`, `locals`, `globals`                |
 | `complete`        | `value`                                                  |
+| `error`           | `exception_type`, `message`, `location`, `frames`        |
 | `function_call`   | `function_name`, `call_id`, `position`, `args`, `kwargs` |
 | `name_lookup`     | `name`, `object_id`, `position`                          |
 | `os_call`         | `function_name`, `call_id`, `position`, `args`, `kwargs` |
@@ -51,6 +54,13 @@ Frames run from the module frame to the current frame; `locals` describes the cu
 The namespace dictionaries are detached copies, and host objects in them become read-only proxies.
 Editing the returned dictionaries cannot change the sandbox state.
 The `object_id` in a name lookup is a string for a host-backed attribute lookup, or `None` for a global name.
+
+An `error` event ends the run.
+Its `frames` list is the Monty traceback from outermost to innermost.
+Each frame has `filename`, `function_name`, and one-based `line`, `column`, `end_line`, and `end_column` fields.
+`location` is the innermost frame, so `event['location']['line']` identifies the failing source line.
+An error without a source traceback has `frames=[]` and `location=None`.
+`current()` returns the terminal error event again; resuming it raises Python `RuntimeError`.
 
 `resume_futures` accepts results for the pending IDs in `pending_call_ids`.
 For an unhandled `os_call`, `resume_undefined()` preserves the sandbox's usual behavior, such as denying file access

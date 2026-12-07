@@ -21,6 +21,7 @@ event dictionary.
 | ------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `"breakpoint"`      | `position`, `frames`, `locals`, `globals`                | `session.resume()`                                                      |
 | `"complete"`        | `value`                                                  | The run is finished                                                     |
+| `"error"`           | `exception_type`, `message`, `location`, `frames`        | The run failed                                                          |
 | `"function_call"`   | `function_name`, `args`, `kwargs`, `call_id`, `position` | `session.resume(value)` or `resume_error(error)`                        |
 | `"name_lookup"`     | `name`, `object_id`, `position`                          | `session.resume(value)`, `resume_undefined()`, or `resume_error(error)` |
 | `"os_call"`         | `function_name`, `args`, `kwargs`, `call_id`, `position` | `session.resume(value)`, `resume_undefined()`, or `resume_error(error)` |
@@ -36,6 +37,10 @@ Inspection uses read-only proxies for host-backed objects, rather than returning
 `position` holds a filename and UTF-8 byte offsets into the original source.
 Those offsets identify the next instruction on the breakpoint line; they can start inside a statement.
 `frames` runs from the module frame to the current frame.
+An unhandled sandbox error returns a terminal `error` event.
+Its `location` contains the innermost Monty traceback frame, including the one-based source line and column; its
+`frames` list contains the full Monty traceback.
+Errors without a source traceback have `location=None`.
 
 The default `max_duration_secs=30` bounds total interpreter execution time, excluding time spent stopped in Python.
 The default `max_resumes=1000` bounds host round trips, including breakpoint resumes.
