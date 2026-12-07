@@ -1,3 +1,8 @@
+> **Unofficial fork:** This is [mfateev/monty](https://github.com/mfateev/monty), a fork of
+> [Pydantic Monty](https://github.com/pydantic/monty). The `codex/debugger-api` branch adds an
+> opt-in debugger with source breakpoints and read-only state inspection. This debugger is not
+> part of the upstream release. See [debugging in this fork](#debugging-in-this-fork).
+
 <div align="center">
   <h1>Monty</h1>
 </div>
@@ -84,6 +89,14 @@ Monty runs [Code Mode](https://pydantic.dev/docs/ai/harness/code-mode/) in [Pyda
 AI](https://github.com/pydantic/pydantic-ai).
 Community bindings: [gomonty](https://github.com/ewhauser/gomonty/) (Go) and
 [dart_monty](https://github.com/runyaga/dart_monty) (Dart / Flutter).
+
+## Debugging in this fork
+
+The `codex/debugger-api` branch adds source breakpoints and read-only inspection for Monty code.
+The separate `pydantic-monty-debug` Python package runs each `DebugSession` in a worker subprocess and reports
+the stopped task, call frames, locals, globals, host-call events, and source locations for errors.
+See the [debugging guide](docs/debugging.md), [Python API reference](docs/api/python/debugger.md), and
+[fork build instructions](docs/build-from-fork.md).
 
 ## Part of the Pydantic Stack
 
