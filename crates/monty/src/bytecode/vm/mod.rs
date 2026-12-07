@@ -915,6 +915,13 @@ pub struct VM<'h> {
 }
 
 impl<'h> VM<'h> {
+    pub(crate) fn debug_task_id(&self) -> u32 {
+        self.scheduler
+            .current_task_id()
+            .expect("a debugger breakpoint has an active task")
+            .as_u32()
+    }
+
     pub(crate) fn debug_frames(&self) -> Vec<DebugFrame> {
         self.suspended_frames
             .iter()

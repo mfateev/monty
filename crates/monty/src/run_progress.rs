@@ -140,6 +140,8 @@ pub struct DebugFrame {
 /// Read-only state captured before executing a breakpoint line.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Breakpoint {
+    /// Stable task identifier within this run. Task 0 is the main task.
+    pub task_id: u32,
     /// The next instruction's filename and UTF-8 byte offsets in the original source.
     pub position: SourceRange,
     /// Call stack from the module frame to the currently executing frame.
@@ -1112,6 +1114,7 @@ impl ExtFunctionResultExt for ExtFunctionResult {}
 /// from the snapshot/progress construction phase (needs owned `Heap`).
 pub(crate) enum ConvertedExit {
     Breakpoint {
+        task_id: u32,
         position: SourceRange,
         frames: Vec<DebugFrame>,
         locals: MontyObject,
@@ -1180,6 +1183,7 @@ pub(crate) fn convert_frame_exit(result: RunResult<FrameExit>, vm: &mut VM<'_>) 
     // position is the suspending expression for every exit but `ResolveFutures`.
     match result {
         Ok(FrameExit::DebugBreak) => {
+            let task_id = vm.debug_task_id();
             let position = vm.suspension_position();
             let frames = vm.debug_frames();
             let values = (|| {
@@ -1191,6 +1195,7 @@ pub(crate) fn convert_frame_exit(result: RunResult<FrameExit>, vm: &mut VM<'_>) 
             })();
             match values {
                 Ok((locals, globals)) => ConvertedExit::Breakpoint {
+                    task_id,
                     position,
                     frames,
                     locals,
@@ -1352,11 +1357,13 @@ pub(crate) fn build_run_progress(
 
     match converted {
         ConvertedExit::Breakpoint {
+            task_id,
             position,
             frames,
             locals,
             globals,
         } => Ok(RunProgress::Breakpoint(Breakpoint {
+            task_id,
             position,
             frames,
             locals,

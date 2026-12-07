@@ -41,7 +41,7 @@ At a breakpoint, the range identifies the next instruction on that line and can 
 
 | `kind`            | Other fields                                             |
 | ----------------- | -------------------------------------------------------- |
-| `breakpoint`      | `position`, `frames`, `locals`, `globals`                |
+| `breakpoint`      | `task_id`, `position`, `frames`, `locals`, `globals`     |
 | `complete`        | `value`                                                  |
 | `error`           | `exception_type`, `message`, `location`, `frames`        |
 | `function_call`   | `function_name`, `call_id`, `position`, `args`, `kwargs` |
@@ -51,6 +51,7 @@ At a breakpoint, the range identifies the next instruction on that line and can 
 
 Each breakpoint frame has `function_name` and `position`.
 Frames run from the module frame to the current frame; `locals` describes the current frame and `globals` the module.
+`task_id` is stable during the run: 0 is the main task, and spawned tasks have distinct IDs.
 The namespace dictionaries are detached copies, and host objects in them become read-only proxies.
 Editing the returned dictionaries cannot change the sandbox state.
 The `object_id` in a name lookup is a string for a host-backed attribute lookup, or `None` for a global name.

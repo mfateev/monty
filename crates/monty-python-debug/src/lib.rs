@@ -289,6 +289,7 @@ fn event_to_py(py: Python<'_>, progress: &RunProgress, store: &InstanceStore) ->
     match progress {
         RunProgress::Breakpoint(stop) => {
             event.set_item("kind", "breakpoint")?;
+            event.set_item("task_id", stop.task_id)?;
             event.set_item("position", position_to_py(py, &stop.position)?)?;
             let frames = stop
                 .frames

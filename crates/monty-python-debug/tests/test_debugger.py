@@ -15,6 +15,7 @@ def test_breakpoint_exposes_copies_and_resumes() -> None:
 
     event = session.start()
     assert event['kind'] == 'breakpoint'
+    assert event['task_id'] == 0
     assert event['position']['filename'] == 'debug.py'
     assert event['frames'][0]['function_name'] == '<module>'
     assert event['locals']['x'] == 1
@@ -63,6 +64,36 @@ def test_single_line_loop_breaks_on_each_visit() -> None:
         assert event['kind'] == 'breakpoint'
         event = session.resume()
     assert event == {'kind': 'complete', 'value': 2}
+
+
+def test_concurrent_breakpoints_have_distinct_task_ids() -> None:
+    source = (
+        'import asyncio\n'
+        'async def probe(label):\n'
+        '    value = label\n'
+        '    return value\n'
+        'async def main():\n'
+        "    first = asyncio.create_task(probe('A'))\n"
+        "    second = asyncio.create_task(probe('B'))\n"
+        '    return await asyncio.gather(first, second)\n'
+        'await main()\n'
+    )
+    session = DebugSession(source)
+    session.set_breakpoint(3)
+    session.set_breakpoint(4)
+    event = session.start()
+    stops = []
+    while event['kind'] == 'breakpoint':
+        stops.append((event['task_id'], event['locals']['label']))
+        event = session.resume()
+    assert event == {'kind': 'complete', 'value': ['A', 'B']}
+    by_label: dict[str, set[int]] = {}
+    for task_id, label in stops:
+        by_label.setdefault(label, set()).add(task_id)
+    assert len(stops) == 4
+    assert len(by_label['A']) == len(by_label['B']) == 1
+    assert by_label['A'] != by_label['B']
+    assert 0 not in by_label['A'] | by_label['B']
 
 
 def test_host_function_call_is_explicit() -> None:

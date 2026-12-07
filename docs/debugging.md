@@ -19,7 +19,7 @@ event dictionary.
 
 | `event["kind"]`     | Data                                                     | Continue with                                                           |
 | ------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `"breakpoint"`      | `position`, `frames`, `locals`, `globals`                | `session.resume()`                                                      |
+| `"breakpoint"`      | `task_id`, `position`, `frames`, `locals`, `globals`     | `session.resume()`                                                      |
 | `"complete"`        | `value`                                                  | The run is finished                                                     |
 | `"error"`           | `exception_type`, `message`, `location`, `frames`        | The run failed                                                          |
 | `"function_call"`   | `function_name`, `args`, `kwargs`, `call_id`, `position` | `session.resume(value)` or `resume_error(error)`                        |
@@ -37,6 +37,7 @@ Inspection uses read-only proxies for host-backed objects, rather than returning
 `position` holds a filename and UTF-8 byte offsets into the original source.
 Those offsets identify the next instruction on the breakpoint line; they can start inside a statement.
 `frames` runs from the module frame to the current frame.
+`task_id` is stable within the run: task 0 is the main task, and spawned tasks have distinct IDs.
 An unhandled sandbox error returns a terminal `error` event.
 Its `location` contains the innermost Monty traceback frame, including the one-based source line and column; its
 `frames` list contains the full Monty traceback.
@@ -57,6 +58,7 @@ The [Rust quickstart](quickstart/rust.md#debugger-breakpoints) shows how to read
 Ordinary `run` calls ignore breakpoints.
 [`RunProgress::Breakpoint`](api/rust/monty.md#runprogress) owns the stopped VM state and exposes exported copies of
 locals and globals.
+The breakpoint's `task_id` identifies the task that stopped.
 `Breakpoint::resume` consumes the stop and returns the next breakpoint, host suspension, or result.
 
 The VM stops before the first instruction mapped to a selected source line.

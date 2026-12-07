@@ -13,6 +13,7 @@ class DebugFrame(TypedDict):
 
 class BreakpointEvent(TypedDict):
     kind: Literal['breakpoint']
+    task_id: int
     position: SourcePosition
     frames: list[DebugFrame]
     locals: dict[str, Any]

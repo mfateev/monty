@@ -52,6 +52,12 @@ impl TaskId {
         Self(id)
     }
 
+    /// Stable numeric identifier for debugger observations within one run.
+    #[inline]
+    pub fn as_u32(self) -> u32 {
+        self.0
+    }
+
     /// Returns true if this is the main task (task 0).
     #[inline]
     pub fn is_main(self) -> bool {

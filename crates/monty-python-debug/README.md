@@ -47,8 +47,9 @@ For an OS call, `resume_undefined()` applies Monty's usual no-handler behavior.
 An unhandled sandbox exception returns a terminal `error` event with Monty traceback frames; `location` is the
 innermost frame and includes a one-based source line and column.
 
-Breakpoint events contain `position` with a filename and UTF-8 byte offsets, `frames` from outermost to current, and
-detached copies of `locals` and `globals` converted to Python values.
+Breakpoint events contain `task_id`, `position` with a filename and UTF-8 byte offsets, `frames` from outermost to
+current, and detached copies of `locals` and `globals` converted to Python values.
+Task 0 is the main task; spawned tasks receive distinct IDs that remain stable during the run.
 The debugger does not evaluate code, mutate sandbox variables, step instructions, or pause an already running program.
 Synchronous nested calls such as a user `__repr__` invoked by a builtin do not yield debugger stops.
 
