@@ -62,8 +62,9 @@ pub struct MontyRun {
 }
 
 impl MontyRun {
-    /// Adds a one-based source line breakpoint for iterative execution.
-    /// Breakpoints are checked only by [`Self::start`], and do not affect `run`.
+    /// Stops iterative execution before the first instruction mapped to `line`.
+    /// Lines are one-based in the original script; zero returns `false`.
+    /// Repeating a line has no additional effect. [`Self::run`] ignores breakpoints.
     pub fn set_breakpoint(&mut self, line: u32) -> bool {
         if line == 0 {
             return false;
@@ -193,6 +194,7 @@ impl MontyRun {
     /// Creates the heap and namespaces, then begins execution.
     ///
     /// For iterative execution, [`start`](Self::start) consumes self and returns a [`RunProgress`]:
+    /// - [`RunProgress::Breakpoint`] - inspect the stopped frame, then call [`Breakpoint::resume`](crate::Breakpoint::resume)
     /// - [`RunProgress::FunctionCall`] - external function call, call [`FunctionCall::resume`](crate::FunctionCall::resume) to resume
     /// - [`RunProgress::Complete`] - execution finished
     ///

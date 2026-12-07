@@ -439,6 +439,54 @@ A loop of quick host calls resets it each turn; set [`max_feed_duration_secs`](.
 
 [`AsyncMonty`][pydantic_monty.AsyncMonty] takes the same arguments.
 
+## In-process debugging
+
+The separate `pydantic-monty-debug` package runs Monty's Rust interpreter in the Python process.
+Install it from a Monty checkout with `pip install ./crates/monty-python-debug`.
+Use it for opt-in debugging when you need several stopped sessions in one process:
+
+```python test="skip"
+from pydantic_monty_debug import DebugSession
+
+session = DebugSession('x = 1\ny = x + 1\ny', script_name='example.py')
+session.set_breakpoint(2)
+event = session.start()
+assert event['kind'] == 'breakpoint'
+assert event['locals']['x'] == 1
+assert 'y' not in event['locals']
+event = session.resume()
+assert event == {'kind': 'complete', 'value': 2}
+```
+
+See [debugging](../debugging.md) for the execution model and the [Python debugger reference](../api/python/debugger.md)
+for every method and event field.
+
+### Verify a fork build
+
+After [building from your fork](../build-from-fork.md), run this in the environment where you installed the three
+packages:
+
+```python test="skip"
+import sys
+import sysconfig
+from pathlib import Path
+
+from pydantic_monty_debug import DebugSession
+
+from pydantic_monty import Monty
+
+scripts = Path(sysconfig.get_path('scripts'))
+worker = scripts / ('monty.exe' if sys.platform == 'win32' else 'monty')
+with Monty(binary_path=worker) as pool:
+    with pool.checkout() as session:
+        assert session.feed_run('1 + 1') == 2
+
+debug = DebugSession('x = 1\nx + 1')
+assert debug.set_breakpoint(2)
+assert debug.start()['locals']['x'] == 1
+assert debug.resume() == {'kind': 'complete', 'value': 2}
+```
+
 ## Where next
 
 - [`pydantic_monty` API reference](../api/python/pools.md) — every class, method and option.

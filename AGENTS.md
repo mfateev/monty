@@ -270,9 +270,11 @@ subprocesses:
     to offer. Only a binary or a wasm module may declare a global allocator, so
     the crate provides the type and each declares its own. Direct interpreter use
     must install and arm this allocator before configuring `max_memory`.
-- `pydantic_monty.Monty` / `pydantic_monty.AsyncMonty` — the ONLY Python
-    execution surface (there is no in-process Python API): sync and async pools
+- `pydantic_monty.Monty` / `pydantic_monty.AsyncMonty` — the normal Python
+    execution surface: sync and async pools
     of workers (`with Monty() as pool: with pool.checkout() as session: session.feed_run(...)`, and the `async with` / `await feed_run` equivalents).
+- `pydantic_monty_debug.DebugSession` — a separate opt-in in-process Python extension for source breakpoints.
+    It links `monty` directly and is not part of the crash-isolated client crate or metapackage.
 
 The contract for crash detection: a worker that exits or EOFs *without* a
 `FatalError` event crashed hard; the client discards it and replaces it.

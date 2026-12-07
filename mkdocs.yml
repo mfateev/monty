@@ -28,6 +28,7 @@ nav:
       - Python: 'quickstart/python.md'
       - JavaScript: 'quickstart/javascript.md'
       - Rust: 'quickstart/rust.md'
+      - Build from a fork: 'build-from-fork.md'
   - Concepts:
       - Security Model: 'security.md'
       - Host Functions: 'host-functions.md'
@@ -98,6 +99,7 @@ nav:
           - Pools: 'api/python/pools.md'
           - Remote Client: 'api/python/remote.md'
           - Suspend & Resume: 'api/python/suspend_resume.md'
+          - Debugger: 'api/python/debugger.md'
           - Host Objects: 'api/python/host_objects.md'
           - Filesystem & OS: 'api/python/os.md'
           - Errors: 'api/python/errors.md'

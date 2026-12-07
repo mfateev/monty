@@ -73,7 +73,7 @@ assert!(err.to_string().contains("feed time limit exceeded"));
 
 ## Debugging
 
-For an in-process debug session, call `MontyRun::set_breakpoint` with a one-based source line, then `start`. A `RunProgress::Breakpoint` contains the stopped source position, stack frames, and exported copies of locals and globals. Call `Breakpoint::resume` to continue. See the [debugging guide](../../docs/debugging.md) for an example and scope.
+For an in-process debug session, call `MontyRun::set_breakpoint` with a one-based source line, then `start`. A `RunProgress::Breakpoint` contains the stopped source position, stack frames, and exported copies of locals and globals. Call `Breakpoint::resume` to continue. Python apps can use the separate [`pydantic-monty-debug`](../monty-python-debug/README.md) extension. See the [debugging guide](../../docs/debugging.md) for scope and examples.
 
 ## External functions and snapshotting
 

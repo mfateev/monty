@@ -10,6 +10,7 @@ members = [
     "crates/monty-pool",
     "crates/monty-wasm-runtime",
     "crates/monty-python",
+    "crates/monty-python-debug",
     "crates/monty-js",
     "crates/monty-apidoc",
     "crates/monty-datatest",

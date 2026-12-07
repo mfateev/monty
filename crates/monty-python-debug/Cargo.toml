@@ -1,0 +1,30 @@
+[package]
+name = "pydantic-monty-debug"
+description = "Opt-in in-process Python debugger for Monty"
+readme = "README.md"
+publish = false
+version = { workspace = true }
+rust-version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+
+[lib]
+name = "_debug"
+crate-type = ["cdylib"]
+
+[dependencies]
+monty = { workspace = true }
+monty-types = { workspace = true, features = ["tzdb"] }
+monty-proto = { workspace = true, features = ["python"] }
+pyo3 = { workspace = true, features = ["num-bigint"] }
+
+[build-dependencies]
+pyo3-build-config = { workspace = true }
+
+[features]
+extension-module = ["pyo3/extension-module"]
+
+[lints]
+workspace = true

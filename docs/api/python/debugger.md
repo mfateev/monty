@@ -1,0 +1,57 @@
+# Python debugger API
+
+Install `pydantic-monty-debug` from a Monty checkout with `pip install ./crates/monty-python-debug` and import
+`DebugSession` from `pydantic_monty_debug`.
+For a custom build of the client, worker, and debugger from a fork, see [build from a fork](../../build-from-fork.md).
+The package includes a typed stub for editors and agents.
+See [debugging](../../debugging.md) for the execution model and limits.
+
+## `DebugSession`
+
+`DebugSession(source: str, *, script_name: str = 'main.py', inputs: dict[str, Any] | None = None, max_duration_secs: float = 30.0, max_resumes: int = 1000)` compiles one script without running it.
+`inputs` supplies named Python values and callables.
+The duration counts interpreter execution across the run, excluding time suspended in Python; it must be positive and
+no greater than 1,000,000,000 seconds.
+`max_resumes` must be positive and limits the number of continuations.
+
+| Method                                                  | Result                                                                                                      |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `set_breakpoint(line: int) -> bool`                     | Register a one-based source line before `start`. Returns `False` for zero. Duplicates have no extra effect. |
+| `start() -> DebugEvent`                                 | Begin the run and return its first event. May be called once.                                               |
+| `current() -> DebugEvent`                               | Return a fresh view of the current event without running code.                                              |
+| `resume(value: Any = None) -> DebugEvent`               | Continue a breakpoint without a value, or return a value for a function, name, or OS call.                  |
+| `resume_undefined() -> DebugEvent`                      | Resolve a missing name as absent, or apply the usual no-handler result to an OS call.                       |
+| `resume_error(error: BaseException) -> DebugEvent`      | Raise a host exception at a function, name, or OS suspension.                                               |
+| `resume_pending() -> DebugEvent`                        | Turn a function call into a pending future.                                                                 |
+| `resume_futures(results: dict[int, Any]) -> DebugEvent` | Settle the listed call IDs; exception values become sandbox errors.                                         |
+
+Every method that continues execution returns the next event or raises the corresponding sandbox exception.
+Use `resume(None)` to supply Python `None` as a host result.
+The application handles host calls itself; a captured callable in `inputs` is not invoked automatically.
+A complete session cannot resume.
+Use each session on its creating thread; several sessions can be stopped in that thread at once.
+
+## Event fields
+
+All events are dictionaries with a string `kind` field.
+Positions are dictionaries with `filename`, `start`, and `end`; the offsets are UTF-8 bytes in the original source.
+At a breakpoint, the range identifies the next instruction on that line and can start inside a statement.
+
+| `kind`            | Other fields                                             |
+| ----------------- | -------------------------------------------------------- |
+| `breakpoint`      | `position`, `frames`, `locals`, `globals`                |
+| `complete`        | `value`                                                  |
+| `function_call`   | `function_name`, `call_id`, `position`, `args`, `kwargs` |
+| `name_lookup`     | `name`, `object_id`, `position`                          |
+| `os_call`         | `function_name`, `call_id`, `position`, `args`, `kwargs` |
+| `resolve_futures` | `pending_call_ids`, `position`                           |
+
+Each breakpoint frame has `function_name` and `position`.
+Frames run from the module frame to the current frame; `locals` describes the current frame and `globals` the module.
+The namespace dictionaries are detached copies, and host objects in them become read-only proxies.
+Editing the returned dictionaries cannot change the sandbox state.
+The `object_id` in a name lookup is a string for a host-backed attribute lookup, or `None` for a global name.
+
+`resume_futures` accepts results for the pending IDs in `pending_call_ids`.
+For an unhandled `os_call`, `resume_undefined()` preserves the sandbox's usual behavior, such as denying file access
+when no filesystem is mounted.

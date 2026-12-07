@@ -3460,6 +3460,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pydantic-monty-debug"
+version = "1.7.0"
+dependencies = [
+ "monty",
+ "monty-proto",
+ "monty-types",
+ "pyo3",
+ "pyo3-build-config",
+]
+
+[[package]]
 name = "pyo3"
 version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

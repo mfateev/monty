@@ -131,23 +131,29 @@ impl RunProgress {
 /// A source frame visible while execution is stopped at a breakpoint.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DebugFrame {
+    /// Function name, or `<module>` for the outermost frame.
     pub function_name: String,
+    /// Source range of this frame's current instruction or caller's call site.
     pub position: SourceRange,
 }
 
 /// Read-only state captured before executing a breakpoint line.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Breakpoint {
+    /// The next instruction's filename and UTF-8 byte offsets in the original source.
     pub position: SourceRange,
+    /// Call stack from the module frame to the currently executing frame.
     pub frames: Vec<DebugFrame>,
+    /// Exported copy of the current frame's local variables.
     pub locals: MontyObject,
+    /// Exported copy of the module globals.
     pub globals: MontyObject,
     snapshot: Snapshot,
 }
 
 impl Breakpoint {
-    /// Continues execution after inspection. The breakpoint can fire again
-    /// if control later returns to the same line.
+    /// Continues until the next breakpoint, host suspension, or result.
+    /// The same line can stop again after a loop returns to it.
     #[expect(
         clippy::redundant_closure_for_method_calls,
         reason = "method pointer is not lifetime-general enough"

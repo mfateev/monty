@@ -277,6 +277,8 @@ let progress = runner.start(vec![], ResourceTracker::default(), PrintWriter::Dis
 let RunProgress::Breakpoint(stop) = progress else { panic!("expected breakpoint") };
 assert_eq!(stop.frames.len(), 1);
 assert_eq!(stop.position.filename, "debug.py");
+let locals = stop.locals.as_ref().pairs().unwrap();
+assert!(locals.iter().any(|(name, value)| name.as_str() == Some("x") && value.as_int() == Some(1)));
 let result = stop.resume(PrintWriter::Disabled).unwrap().into_complete().unwrap();
 assert_eq!(result, MontyObject::int(2));
 ```
