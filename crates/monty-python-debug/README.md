@@ -1,10 +1,10 @@
 # pydantic-monty-debug
 
-An opt-in Python extension for debugging Monty code in the host process.
-It links the Rust interpreter directly, so several `DebugSession` objects can be stopped in one process.
-The regular `pydantic_monty` client continues to use crash-isolated workers.
+An opt-in Python extension for debugging Monty code in a worker subprocess.
+Each `DebugSession` owns a worker; several sessions can be stopped from one Python process.
+A worker crash loses only its session and leaves the Python process running.
 
-Install this package from the repository with `pip install ./crates/monty-python-debug`.
+Install this package with the matching `pydantic-monty-client` and `pydantic-monty-runtime` builds from the same checkout.
 The extension requires a native build toolchain when installed from source.
 See the [fork build guide](../../docs/build-from-fork.md) to build this extension alongside the normal Python client and
 worker from the same checkout.
@@ -55,7 +55,9 @@ Synchronous nested calls such as a user `__repr__` invoked by a builtin do not y
 
 `max_duration_secs` (30 by default) limits time spent executing Monty code across the run.
 `max_resumes` (1000 by default) caps the number of times the host can resume a suspended session.
-The extension has no allocator-backed memory cap.
+`max_memory` optionally caps allocator-backed memory in the worker; a hard breach ends that worker and loses its session.
+`request_timeout_secs` (60 by default) bounds each request, including compilation, and kills an unresponsive worker.
+`binary_path` selects the matching `monty` executable; without it, the regular client's binary resolver is used.
 The extension suppresses sandbox `print()` output.
-The interpreter runs in the host process; an interpreter abort also ends that process.
+The interpreter and its stopped state remain in the worker process.
 Use each session on the thread that created it; several sessions can coexist there.

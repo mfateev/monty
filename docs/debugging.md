@@ -1,13 +1,14 @@
 # Debugging Monty code
 
 Debugging uses the same Rust VM as ordinary Monty execution, with source breakpoints enabled for one run.
-Each debug session owns its breakpoints and suspended state, so one process can hold several stopped sessions.
+Each debug session owns its breakpoints and suspended state in a dedicated worker subprocess.
+One Python process can manage several stopped sessions.
 The API has no evaluate, variable mutation, instruction stepping, or manual pause operation.
 
 ## Python
 
 The separate `pydantic-monty-debug` extension provides [`DebugSession`](api/python/debugger.md).
-Install it from this repository with `pip install ./crates/monty-python-debug`.
+Install it with matching `pydantic-monty-client` and `pydantic-monty-runtime` builds from this repository.
 For a complete source build from your fork, follow [build from a fork](build-from-fork.md).
 It is not part of the `pydantic-monty` metapackage.
 The regular `pydantic_monty.Monty` client continues to execute code in worker processes.
@@ -45,9 +46,10 @@ Errors without a source traceback have `location=None`.
 
 The default `max_duration_secs=30` bounds total interpreter execution time, excluding time spent stopped in Python.
 The default `max_resumes=1000` bounds host round trips, including breakpoint resumes.
-This extension has no allocator-backed memory cap.
+Set `max_memory` to enable the worker's allocator-backed memory cap; it is not a strict process RSS cap.
+`request_timeout_secs` defaults to 60 and kills a worker that does not answer a request in time.
 Sandbox `print()` output is suppressed in this debug API.
-The interpreter runs in the Python process; an interpreter abort ends that process.
+The interpreter runs in a dedicated subprocess; an abort loses that session but does not end Python.
 Use each session on the thread that created it; sessions can coexist in that thread.
 See the [Python debugger reference](api/python/debugger.md) for method signatures and event fields.
 

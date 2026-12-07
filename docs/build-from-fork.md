@@ -1,7 +1,7 @@
 # Build Monty from your fork
 
 Build from the [mfateev/monty fork](https://github.com/mfateev/monty) when your Python application needs a custom
-Monty interpreter or the in-process debugger.
+Monty interpreter or the subprocess debugger.
 Use a pushed branch or commit containing the changes you want; `codex/debugger-api` is the branch for the debugger
 work in this fork.
 
@@ -40,7 +40,7 @@ python -m pip install --force-reinstall \
 
 `pydantic-monty-runtime` installs the `monty` worker executable, `pydantic-monty-client` provides `pydantic_monty`,
 and `pydantic-monty-debug` provides `pydantic_monty_debug`.
-The debugger extension links the interpreter into the Python process and does not use the worker executable.
+The debugger uses the `monty debug-subprocess` worker from the matching runtime build.
 Run the installation command in your application's environment so it imports the forked packages.
 The `pydantic-monty` metapackage pins the published client and runtime versions; installing it afterward may replace
 these local builds.

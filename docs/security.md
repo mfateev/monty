@@ -412,6 +412,16 @@ Python's local [`Monty`][pydantic_monty.Monty] / [`AsyncMonty`][pydantic_monty.A
 Worker panics and aborts terminate the worker rather than the host.
 For remote sessions, see [remote workers](#remote-workers).
 
+The opt-in [`DebugSession`](api/python/debugger.md) also runs in a `monty` subprocess, using its dedicated
+`debug-subprocess` mode. Each live debug session owns one worker, which retains its stopped VM state; the Python
+process receives bounded copies of breakpoint data. `max_memory` enables the worker allocator limit, and
+`request_timeout_secs` kills an unresponsive worker. A worker crash loses the debug session, not the Python process.
+Unlike pooled sessions, debug workers are not reused for another session.
+Debug mode uses a separate versioned protocol with a 16 MiB frame cap and validates value graphs before Python
+conversion; it does not use the pool's protobuf transport.
+Applications should limit the number and lifetime of simultaneous debug sessions, since every stopped session keeps
+its worker process alive.
+
 The WebAssembly build runs off-thread in a browser Web Worker or Node `worker_threads` worker.
 Both support hard termination and replacement after WASM traps; environments without workers are rejected.
 These are not subprocesses: JS-engine crashes or process-wide OOM can still affect the host.

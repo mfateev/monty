@@ -7,6 +7,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use monty_types::TypeCheckingFormat;
 
+mod debug_subprocess;
 #[cfg(feature = "standalone")]
 mod run;
 mod subprocess;
@@ -125,6 +126,8 @@ enum Command {
         #[arg(long)]
         prewarm_type_checker: bool,
     },
+    /// Run one debugger session in a crash-isolated worker.
+    DebugSubprocess,
 }
 
 impl Cli {
@@ -224,6 +227,15 @@ impl Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+
+    if matches!(cli.subcommand.as_ref(), Some(Command::DebugSubprocess)) {
+        return if let Some(flag) = cli.subprocess_conflict() {
+            eprintln!("error: `debug-subprocess` cannot be combined with {flag}");
+            ExitCode::FAILURE
+        } else {
+            debug_subprocess::run()
+        };
+    }
 
     if let Some(Command::Subprocess { prewarm_type_checker }) = cli.subcommand {
         if let Some(flag) = cli.subprocess_conflict() {

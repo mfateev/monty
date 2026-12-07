@@ -1,4 +1,4 @@
-"""Opt-in in-process debugger for Monty."""
+"""Opt-in subprocess debugger for Monty."""
 
 from ._debug import DebugSession
 

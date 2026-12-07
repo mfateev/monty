@@ -439,11 +439,11 @@ A loop of quick host calls resets it each turn; set [`max_feed_duration_secs`](.
 
 [`AsyncMonty`][pydantic_monty.AsyncMonty] takes the same arguments.
 
-## In-process debugging
+## Worker-backed debugging
 
-The separate `pydantic-monty-debug` package runs Monty's Rust interpreter in the Python process.
-Install it from a Monty checkout with `pip install ./crates/monty-python-debug`.
-Use it for opt-in debugging when you need several stopped sessions in one process:
+The separate `pydantic-monty-debug` package runs Monty's Rust interpreter in a dedicated worker subprocess.
+Install it with the matching client and runtime from your checkout using the [fork build guide](../build-from-fork.md).
+Use it for opt-in debugging when you need several stopped sessions managed by one Python process:
 
 ```python test="skip"
 from pydantic_monty_debug import DebugSession
@@ -494,7 +494,7 @@ with Monty(binary_path=worker) as pool:
     with pool.checkout() as session:
         assert session.feed_run('1 + 1') == 2
 
-debug = DebugSession('x = 1\nx + 1')
+debug = DebugSession('x = 1\nx + 1', binary_path=str(worker))
 assert debug.set_breakpoint(2)
 assert debug.start()['locals']['x'] == 1
 assert debug.resume() == {'kind': 'complete', 'value': 2}

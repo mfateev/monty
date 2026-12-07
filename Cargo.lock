@@ -2610,6 +2610,7 @@ dependencies = [
  "monty-type-checking",
  "monty-types",
  "rustyline",
+ "serde_json",
  "tempfile",
  "tracing",
 ]
@@ -3463,11 +3464,11 @@ dependencies = [
 name = "pydantic-monty-debug"
 version = "1.7.0"
 dependencies = [
- "monty",
  "monty-proto",
  "monty-types",
  "pyo3",
  "pyo3-build-config",
+ "serde_json",
 ]
 
 [[package]]

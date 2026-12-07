@@ -182,3 +182,18 @@ def test_lifecycle_and_bounds() -> None:
     assert bounded.resume()['kind'] == 'breakpoint'
     with pytest.raises(RuntimeError, match='resume limit'):
         bounded.resume()
+
+
+def test_worker_limits_do_not_end_the_host_process() -> None:
+    limited = DebugSession("'x' * 10000000", max_memory=1024)
+    event = limited.start()
+    assert event['kind'] == 'error'
+    assert event['exception_type'] == 'MemoryError'
+
+    stuck = DebugSession('while True: pass', max_duration_secs=1_000_000, request_timeout_secs=2)
+    with pytest.raises(RuntimeError, match='worker request timed out'):
+        stuck.start()
+    with pytest.raises(RuntimeError, match='no longer available'):
+        stuck.current()
+
+    assert DebugSession('40 + 2').start() == {'kind': 'complete', 'value': 42}

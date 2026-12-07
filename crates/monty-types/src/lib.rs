@@ -5,6 +5,7 @@ pub const MONTY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod args;
 mod builtins;
+pub mod debug_protocol;
 mod exceptions;
 mod file_mode;
 pub mod format;

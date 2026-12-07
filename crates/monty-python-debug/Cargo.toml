@@ -1,6 +1,6 @@
 [package]
 name = "pydantic-monty-debug"
-description = "Opt-in in-process Python debugger for Monty"
+description = "Opt-in subprocess Python debugger for Monty"
 readme = "README.md"
 publish = false
 version = { workspace = true }
@@ -15,10 +15,10 @@ name = "_debug"
 crate-type = ["cdylib"]
 
 [dependencies]
-monty = { workspace = true }
 monty-types = { workspace = true, features = ["tzdb"] }
 monty-proto = { workspace = true, features = ["python"] }
 pyo3 = { workspace = true, features = ["num-bigint"] }
+serde_json = { workspace = true }
 
 [build-dependencies]
 pyo3-build-config = { workspace = true }

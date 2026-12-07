@@ -1,18 +1,21 @@
 # Python debugger API
 
-Install `pydantic-monty-debug` from a Monty checkout with `pip install ./crates/monty-python-debug` and import
-`DebugSession` from `pydantic_monty_debug`.
+Install matching debugger, client, and runtime packages from a Monty checkout, then import `DebugSession` from
+`pydantic_monty_debug`.
 For a custom build of the client, worker, and debugger from a fork, see [build from a fork](../../build-from-fork.md).
 The package includes a typed stub for editors and agents.
 See [debugging](../../debugging.md) for the execution model and limits.
 
 ## `DebugSession`
 
-`DebugSession(source: str, *, script_name: str = 'main.py', inputs: dict[str, Any] | None = None, max_duration_secs: float = 30.0, max_resumes: int = 1000)` compiles one script without running it.
+`DebugSession(source: str, *, script_name: str = 'main.py', inputs: dict[str, Any] | None = None, max_duration_secs: float = 30.0, max_resumes: int = 1000, max_memory: int | None = None, binary_path: str | None = None, request_timeout_secs: float = 60.0)` compiles one script in a worker without running it.
 `inputs` supplies named Python values and callables.
 The duration counts interpreter execution across the run, excluding time suspended in Python; it must be positive and
 no greater than 1,000,000,000 seconds.
 `max_resumes` must be positive and limits the number of continuations.
+`max_memory` is an optional worker allocator limit in bytes. A hard breach ends the worker and loses the session.
+`request_timeout_secs` is a per-request wall-clock backstop that kills an unresponsive worker.
+`binary_path` selects the matching forked `monty` worker; otherwise the regular client's resolver is used.
 
 | Method                                                  | Result                                                                                                      |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -32,6 +35,8 @@ Use `resume(None)` to supply Python `None` as a host result.
 The application handles host calls itself; a captured callable in `inputs` is not invoked automatically.
 A complete session cannot resume.
 Use each session on its creating thread; several sessions can be stopped in that thread at once.
+Each session holds one subprocess until the Python object is released.
+Limit the number of concurrent sessions in the application when debugging untrusted code.
 
 ## Event fields
 

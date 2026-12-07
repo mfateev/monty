@@ -41,6 +41,7 @@ monty-alloc = { workspace = true, features = ["exit-code"] }
 monty-proto = { workspace = true, features = ["worker"] }
 monty-type-checking = { workspace = true }
 monty-types = { workspace = true, features = ["tzdb"] }
+serde_json = { workspace = true }
 rustyline = { version = "19", optional = true }
 # Only the `run monty` span's deferred field; goes with `logfire`.
 tracing = { version = "0.1", optional = true }

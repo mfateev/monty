@@ -1,4 +1,4 @@
-"""Native in-process debugger API."""
+"""Native subprocess debugger API."""
 
 from typing import Any, Literal, TypedDict
 
@@ -76,7 +76,7 @@ DebugEvent = (
 )
 
 class DebugSession:
-    """One in-process Monty run with source breakpoints."""
+    """One worker-backed Monty run with source breakpoints."""
 
     def __init__(
         self,
@@ -86,6 +86,9 @@ class DebugSession:
         inputs: dict[str, Any] | None = None,
         max_duration_secs: float = 30.0,
         max_resumes: int = 1000,
+        max_memory: int | None = None,
+        binary_path: str | None = None,
+        request_timeout_secs: float = 60.0,
     ) -> None: ...
     def set_breakpoint(self, line: int) -> bool: ...
     def start(self) -> DebugEvent: ...
