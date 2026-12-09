@@ -186,6 +186,11 @@ impl TableEntry for DictEntry {
         self.hash
     }
 
+    #[inline]
+    fn set_hash(&mut self, hash: u64) {
+        self.hash = hash;
+    }
+
     fn tombstone() -> Self {
         Self {
             key: Value::Undefined,
@@ -220,6 +225,15 @@ impl CloneTableEntry for DictEntry {
 }
 
 impl Dict {
+    /// The key table, for `crate::rehash`.
+    pub(crate) fn hash_table(&self) -> &PyHashTable<DictEntry> {
+        &self.table
+    }
+
+    /// The key table, for `crate::rehash`.
+    pub(crate) fn hash_table_mut(&mut self) -> &mut PyHashTable<DictEntry> {
+        &mut self.table
+    }
     /// Creates a new empty dict.
     #[must_use]
     pub fn new() -> Self {

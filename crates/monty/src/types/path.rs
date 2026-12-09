@@ -20,7 +20,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException},
-    hash::{HashValue, StableHasher},
+    hash::{HashValue, PyHasher},
     heap::{DropWithContext, Heap, HeapId, HeapItem, HeapObjectRead},
     intern::{Interns, StaticStrings},
     os_dispatch::{build_path_os_call, value_as_path_str},
@@ -59,6 +59,10 @@ impl PartialEq for Path {
 }
 
 impl Path {
+    /// Forgets the cached hash, which goes stale when the heap's hash scheme changes.
+    pub(crate) fn clear_cached_hash(&self) {
+        self.cached_hash.set(None);
+    }
     /// Normalizes the path string and allocates its Python value.
     pub(crate) fn allocate(path: String, heap: &Heap) -> Value {
         Value::allocate(Self::new(path), heap)
@@ -604,7 +608,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Path> {
         if let Some(cached) = p.cached_hash.get() {
             return Ok(Some(cached));
         }
-        let mut hasher = StableHasher::new();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         p.as_str().hash(&mut hasher);
         let hash = HashValue::new(hasher.finish());
         p.cached_hash.set(Some(hash));

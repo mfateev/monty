@@ -40,7 +40,10 @@ use strum::{EnumString, FromRepr, IntoStaticStr};
 use crate::{
     frozen::FrozenFunction,
     function::Function,
-    hash::{HashValue, RESERVED_STRING_HASHES, WithHash, hash_python_str},
+    hash::{
+        HashScheme, HashValue, RESERVED_STRING_HASHES, WithHash, hash_python_bytes, hash_python_long_int,
+        hash_python_str,
+    },
     prepare::SnippetNames,
 };
 
@@ -3927,14 +3930,29 @@ impl Interns {
 
     /// Returns the cached Python hash of a bytes literal.
     #[inline]
-    pub fn bytes_hash(&self, id: BytesId) -> HashValue {
-        self.bytes[id.index()].hash()
+    ///
+    /// The cache holds the [`HashScheme::Stable`] hash; another scheme that
+    /// differs on this target is computed afresh.
+    pub fn bytes_hash(&self, id: BytesId, scheme: HashScheme) -> HashValue {
+        let entry = &self.bytes[id.index()];
+        if scheme.differs_from_stable() {
+            hash_python_bytes(entry.value(), scheme)
+        } else {
+            entry.hash()
+        }
     }
 
     /// Returns the cached Python hash of an integer literal.
     #[inline]
-    pub fn long_int_hash(&self, id: LongIntId) -> HashValue {
-        self.long_ints[id.index()].hash()
+    ///
+    /// Cached like [`bytes_hash`](Self::bytes_hash).
+    pub fn long_int_hash(&self, id: LongIntId, scheme: HashScheme) -> HashValue {
+        let entry = &self.long_ints[id.index()];
+        if scheme.differs_from_stable() {
+            hash_python_long_int(entry.value(), scheme)
+        } else {
+            entry.hash()
+        }
     }
 
     /// Returns the captured implementation if this session has already compiled it.

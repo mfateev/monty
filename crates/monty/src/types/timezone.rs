@@ -17,7 +17,7 @@ use crate::{
     bytecode::VM,
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult, SimpleException},
-    hash::{HashValue, StableHasher},
+    hash::{HashValue, PyHasher},
     heap::{Heap, HeapData, HeapId, HeapItem, HeapObjectRead},
     intern::Interns,
     py_attrs::PyAttrs,
@@ -301,7 +301,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, TimeZone> {
     }
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        let mut hasher = StableHasher::new();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         self.get(vm.heap).hash(&mut hasher);
         Ok(Some(HashValue::new(hasher.finish())))
     }

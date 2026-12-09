@@ -168,6 +168,10 @@ def __monty_bytes(object, iter_type, buffer_type, append_byte, type_error, type_
 "#;
 
 impl Bytes {
+    /// Forgets the cached hash, which goes stale when the heap's hash scheme changes.
+    pub(crate) fn clear_cached_hash(&self) {
+        self.1.set(None);
+    }
     /// Takes ownership of the byte buffer and allocates its Python value.
     pub(crate) fn allocate(bytes: Vec<u8>, heap: &Heap) -> Value {
         Value::allocate(Self::new(bytes), heap)
@@ -454,7 +458,7 @@ impl<'h> PyTrait<'h> for PyBytes<'h> {
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
         match self {
-            Self::Interned(id) => Ok(Some(vm.interns.bytes_hash(*id))),
+            Self::Interned(id) => Ok(Some(vm.interns.bytes_hash(*id, vm.heap.hash_scheme()))),
             Self::Heap(value) => value.py_hash(vm),
         }
     }
@@ -580,7 +584,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Bytes> {
         // Delegates to the canonical helper used by both heap and intern paths;
         // an interned `b"foo"` and a heap `b"foo"` must hash identically for
         // dict lookup to work.
-        let hash = hash_python_bytes(b.as_slice());
+        let hash = hash_python_bytes(b.as_slice(), vm.heap.hash_scheme());
         b.1.set(Some(hash));
         Ok(Some(hash))
     }

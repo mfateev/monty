@@ -70,6 +70,10 @@ pub(crate) struct Class {
 }
 
 impl Class {
+    /// The attribute dict, for `crate::rehash`.
+    pub(crate) fn dict_mut(&mut self) -> &mut Dict {
+        &mut self.namespace
+    }
     /// Creates a new class object with no explicit bases, so `object` is its only ancestor.
     #[must_use]
     pub fn new(name: EitherStr, namespace: Dict, heap: &Heap) -> Self {
@@ -344,9 +348,9 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Class> {
         Ok(None)
     }
 
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
         // Class objects hash by identity (like CPython type objects).
-        Ok(Some(identity_hash(self.id())))
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_repr_fmt(&self, f: &mut impl Write, vm: &mut VM<'h>, _heap_ids: &mut LazyHeapSet) -> RunResult<()> {

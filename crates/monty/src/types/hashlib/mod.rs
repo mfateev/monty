@@ -447,8 +447,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, HashObject> {
     }
 
     /// Hash objects hash by identity, as any class without `__eq__` does.
-    fn py_hash(&self, _: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     /// `<sha256 _hashlib.HASH object @ 0x…>` for the OpenSSL-backed types and

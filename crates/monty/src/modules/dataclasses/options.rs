@@ -74,8 +74,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, DataclassParams> {
         Ok(None)
     }
 
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     /// CPython's `_DataclassParams.__repr__`, flag for flag. The eight

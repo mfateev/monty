@@ -32,6 +32,7 @@ use crate::{
     name_map::NameMap,
     object_bridge::{MontyGraphExt, MontyObjectExt},
     parse::{check_source_length, source_nesting_exception},
+    rehash::{self, RehashError},
     run::{CompileOptions, DEFAULT_CWD, Executor, Program, ReplSession, SessionTables},
     run_progress::{
         ConvertedExit, ExtFunctionResult, LookupScope, NameLookupResult, check_snapshot_from_converted,
@@ -100,6 +101,11 @@ impl MontyRepl {
     /// The session heap and interns, for a dump upgrade of an idle session.
     pub(crate) fn heap_and_interns(&mut self) -> (&mut Heap, &mut Interns) {
         (&mut self.heap.heap, &mut self.interns)
+    }
+
+    /// Switches the session to stable hashes; see [`crate::dump_rehashed`].
+    pub(crate) fn rehash(&mut self) -> Result<(), RehashError> {
+        rehash::rehash(&mut self.heap, &mut self.interns)
     }
 
     /// Creates an empty REPL session with no code parsed or executed.
@@ -679,6 +685,19 @@ impl ReplProgress {
                 (&mut snapshot.repl.heap.heap, &mut snapshot.executor.tables.interns)
             }
             Self::Complete { repl, .. } => repl.heap_and_interns(),
+        }
+    }
+
+    /// Switches the session to stable hashes; see [`crate::dump_rehashed`].
+    pub(crate) fn rehash(&mut self) -> Result<(), RehashError> {
+        match self {
+            Self::FunctionCall(ReplFunctionCall { snapshot, .. })
+            | Self::OsCall(ReplOsCall { snapshot, .. })
+            | Self::NameLookup(ReplNameLookup { snapshot, .. })
+            | Self::ResolveFutures(ReplResolveFutures { snapshot, .. }) => {
+                rehash::rehash(&mut snapshot.repl.heap, &mut snapshot.executor.tables.interns)
+            }
+            Self::Complete { repl, .. } => repl.rehash(),
         }
     }
 

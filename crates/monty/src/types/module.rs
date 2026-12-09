@@ -57,6 +57,10 @@ pub(crate) enum ModuleName {
 }
 
 impl Module {
+    /// The attribute dict, for `crate::rehash`.
+    pub(crate) fn dict_mut(&mut self) -> &mut Dict {
+        &mut self.attrs
+    }
     /// Creates a new bundled module with an empty attributes dictionary.
     ///
     /// Attribute names are interned lazily when the module materializes them.

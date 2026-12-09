@@ -90,8 +90,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Object> {
     }
 
     /// Uses the persisted heap ID so dict and set keys keep their hash after restore.
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     /// Returns `NotImplemented` for a different object so its `__eq__` can run.

@@ -172,6 +172,13 @@ impl VM<'_> {
         }
     }
 
+    /// Spends the whole native re-entry budget, so any attempt to run Python
+    /// code from native code fails. For a VM that only computes hashes
+    /// (`crate::rehash`) and must never run guest code.
+    pub(crate) fn forbid_reentry(&mut self) {
+        self.run_reentry_depth = 0;
+    }
+
     /// Releases one native re-entry level. Paired with
     /// [`enter_run_reentry`](Self::enter_run_reentry); called only by
     /// [`RunReentryGuard`]'s `Drop` impl.

@@ -42,6 +42,7 @@ use crate::{
     dump_upgrade,
     heap::Heap,
     intern::Interns,
+    rehash::RehashError,
     repl::{MontyRepl, ReplProgress},
     run_progress::RunProgress,
 };
@@ -66,7 +67,11 @@ const MAGIC: &[u8; 6] = b"MONTY\0";
 /// source-body changes do not require one; restored sessions retain their captured code.
 /// Older releases reject dumps with newer versions, and this build rejects dumps
 /// below [`MIN_SUPPORTED_DUMP_VERSION`].
-pub const DUMP_VERSION: u16 = 18;
+///
+/// Version 19 records how the heap hashes. Older dumps hashed integers in the
+/// writing target's native width and byte order, and a session loaded from one
+/// keeps hashing that way until [`dump_rehashed`] converts it.
+pub const DUMP_VERSION: u16 = 19;
 
 /// The oldest dump version this build loads. `Dump::load` runs `dump_upgrade`
 /// over an older dump, rebuilding what the newer versions changed.
@@ -120,6 +125,45 @@ pub fn dump(
     dump.serialize(&mut Serializer::new(&mut bytes))
         .map_err(DumpEncodeError)?;
     Ok(bytes)
+}
+
+/// Like [`dump`], but first switches the session to hashes that are the same
+/// on every target, when it does not use them already.
+///
+/// A session started by this build already does, and dumps as [`dump`] would.
+/// One loaded from a dump older than version 19 keeps hashing dict, set and
+/// `lru_cache` keys the way the target that wrote it did, so its dumps only
+/// load correctly on targets with the same word size and byte order (every
+/// 64-bit little-endian target agrees). Rehashing removes that restriction
+/// and changes the live session too, so later dumps need no rehash.
+///
+/// Rehashing never runs Python code. When a key's hash needs it, a class
+/// defining `__hash__` for example, nothing is changed and
+/// [`DumpRehashedError::Rehash`] is returned; [`dump`] still works.
+///
+/// # Errors
+/// Returns [`DumpRehashedError`] if the session could not be rehashed or serialized.
+pub fn dump_rehashed(
+    script_name: &str,
+    type_check: Option<&TypeCheckState>,
+    module_stubs: &[ModuleStub],
+    state: SessionMut<'_>,
+) -> Result<Vec<u8>, DumpRehashedError> {
+    let state = match state {
+        SessionMut::Idle(repl) => {
+            repl.rehash()?;
+            SessionRef::Idle(repl)
+        }
+        SessionMut::Suspended(progress) => {
+            progress.rehash()?;
+            SessionRef::Suspended(progress)
+        }
+        SessionMut::Running(progress) => {
+            progress.rehash()?;
+            SessionRef::Running(progress)
+        }
+    };
+    Ok(dump(script_name, type_check, module_stubs, state)?)
 }
 
 /// A complete REPL session snapshot: the interpreter state plus the
@@ -237,6 +281,57 @@ pub enum SessionRef<'a> {
     Suspended(&'a ReplProgress),
     /// A paused one-shot [`crate::MontyRun`] execution.
     Running(&'a RunProgress),
+}
+
+/// Mutable counterpart of [`SessionRef`], for [`dump_rehashed`], which may
+/// convert the live session before dumping it.
+#[derive(Debug)]
+pub enum SessionMut<'a> {
+    /// Between feeds, ready for the next snippet.
+    Idle(&'a mut MontyRepl),
+    /// Mid-feed, waiting on a resume.
+    Suspended(&'a mut ReplProgress),
+    /// A paused one-shot [`crate::MontyRun`] execution.
+    Running(&'a mut RunProgress),
+}
+
+/// Why [`dump_rehashed`] produced no dump.
+#[derive(Debug)]
+pub enum DumpRehashedError {
+    /// A key could not be rehashed without running Python code; the session is unchanged.
+    Rehash(RehashError),
+    /// The rehashed session could not be serialized.
+    Encode(DumpEncodeError),
+}
+
+impl From<RehashError> for DumpRehashedError {
+    fn from(error: RehashError) -> Self {
+        Self::Rehash(error)
+    }
+}
+
+impl From<DumpEncodeError> for DumpRehashedError {
+    fn from(error: DumpEncodeError) -> Self {
+        Self::Encode(error)
+    }
+}
+
+impl fmt::Display for DumpRehashedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rehash(error) => error.fmt(f),
+            Self::Encode(error) => error.fmt(f),
+        }
+    }
+}
+
+impl Error for DumpRehashedError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Rehash(error) => Some(error),
+            Self::Encode(error) => Some(error),
+        }
+    }
 }
 
 /// Why a dump could not be restored.

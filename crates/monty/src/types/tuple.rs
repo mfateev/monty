@@ -33,7 +33,7 @@ use crate::{
     defer_drop, defer_drop_mut,
     exception_private::{ExcType, ExcTypeExt, RunResult},
     frozen::FrozenFunction,
-    hash::{HashValue, StableHasher},
+    hash::{HashValue, PyHasher},
     heap::{DropGuard, DropWithContext, Heap, HeapData, HeapId, HeapItem, HeapObjectRead, HeapRead},
     modules::copy::{Memo, PyDeepCopy, deep_copy_slots},
     py_attrs::PyAttrs,
@@ -100,6 +100,10 @@ def __monty_tuple(object, tuple_type):
 ";
 
 impl Tuple {
+    /// Forgets the cached hash, which goes stale when the heap's hash scheme changes.
+    pub(crate) fn clear_cached_hash(&self) {
+        self.cached_hash.set(None);
+    }
     /// Returns the heap's shared empty tuple.
     pub(crate) fn empty(heap: &Heap) -> Value {
         heap.get_empty_tuple()
@@ -250,7 +254,7 @@ impl<'h> HeapRead<'h, Tuple> {
         if let Some(cached) = self.get(vm.heap).cached_hash.get() {
             return Ok(Ok(cached));
         }
-        let mut hasher = StableHasher::new();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         let iter = self.iter(vm)?;
         defer_drop_mut!(iter, vm);
         while let Some(item) = iter.next(vm)? {

@@ -51,6 +51,11 @@ impl TableEntry for SetEntry {
         self.hash
     }
 
+    #[inline]
+    fn set_hash(&mut self, hash: u64) {
+        self.hash = hash;
+    }
+
     fn tombstone() -> Self {
         Self {
             value: Value::Undefined,
@@ -89,6 +94,15 @@ pub(crate) struct SetStorage {
 }
 
 impl SetStorage {
+    /// The element table, for `crate::rehash`.
+    pub(crate) fn hash_table(&self) -> &PyHashTable<SetEntry> {
+        &self.table
+    }
+
+    /// The element table, for `crate::rehash`.
+    pub(crate) fn hash_table_mut(&mut self) -> &mut PyHashTable<SetEntry> {
+        &mut self.table
+    }
     /// Creates a new empty set storage.
     fn new() -> Self {
         Self::default()
@@ -863,6 +877,10 @@ def __monty_set(object):
 ";
 
 impl Set {
+    /// The elements, for `crate::rehash`.
+    pub(crate) fn storage_entries_mut(&mut self) -> &mut SetStorage {
+        &mut self.0
+    }
     /// Returns the internal storage (for set operations between Set and FrozenSet).
     pub(crate) fn storage(&self) -> &SetStorage {
         &self.0
@@ -1449,6 +1467,15 @@ pub(crate) struct FrozenSet {
 }
 
 impl FrozenSet {
+    /// The elements, for `crate::rehash`.
+    pub(crate) fn storage_entries_mut(&mut self) -> &mut SetStorage {
+        &mut self.storage
+    }
+
+    /// Forgets the cached hash, which goes stale when the heap's hash scheme changes.
+    pub(crate) fn clear_cached_hash(&self) {
+        self.cached_hash.set(None);
+    }
     /// Wraps an existing `SetStorage` as a frozenset.
     ///
     /// The freshly-wrapped frozenset starts with an empty hash cache; the

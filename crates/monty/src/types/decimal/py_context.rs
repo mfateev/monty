@@ -507,8 +507,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, DecContext> {
         Ok(Some(matches!(other, Value::Ref(id) if *id == self.id())))
     }
 
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_bool(&self, _vm: &mut VM<'h>) -> RunResult<bool> {
@@ -794,8 +794,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, ContextManager> {
         Ok(Some(matches!(other, Value::Ref(id) if *id == self.id())))
     }
 
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_bool(&self, _vm: &mut VM<'h>) -> RunResult<bool> {

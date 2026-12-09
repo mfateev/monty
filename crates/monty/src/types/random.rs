@@ -20,7 +20,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult, SimpleException},
-    hash::{HashValue, hash_python_bytes, hash_python_str, identity_hash},
+    hash::{HashScheme, HashValue, hash_python_bytes, hash_python_str, identity_hash},
     heap::{HeapData, HeapId, HeapItem, HeapObjectRead, HeapRead, HeapReadOutput},
     intern::StaticStrings,
     modules::{
@@ -293,7 +293,9 @@ impl SeedText<'_> {
     fn hash(&self) -> u64 {
         match self {
             Self::Str(s) => hash_python_str(s),
-            Self::Bytes(b) => hash_python_bytes(b),
+            // Stable rather than the session's scheme, so a seed gives the same
+            // sequence on every target.
+            Self::Bytes(b) => hash_python_bytes(b, HashScheme::Stable),
         }
         .raw()
     }
@@ -639,8 +641,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Random> {
     }
 
     /// Generators hash by identity, as any class without `__eq__` does.
-    fn py_hash(&self, _: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_repr_fmt(&self, f: &mut impl Write, _vm: &mut VM<'h>, _heap_ids: &mut LazyHeapSet) -> RunResult<()> {

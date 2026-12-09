@@ -26,7 +26,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop, defer_drop_mut,
     exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException},
-    hash::{HashValue, StableHasher},
+    hash::{HashValue, PyHasher},
     heap::{Heap, HeapId, HeapItem, HeapObjectRead, HeapReadOutput, HeapReader},
     intern::StaticStrings,
     py_attrs::PyAttrs,
@@ -453,7 +453,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Time> {
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
         let time = self.get(vm.heap);
-        let mut hasher = StableHasher::new();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         // Must agree with `py_eq_impl`: awareness participates so an aware and a
         // naive time with the same adjusted micros land in different buckets.
         time.tzinfo.is_some().hash(&mut hasher);

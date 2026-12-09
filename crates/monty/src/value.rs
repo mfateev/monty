@@ -1254,12 +1254,12 @@ impl Value {
         match self {
             Self::InternString(string_id) => PyStr::Interned(*string_id).py_hash(vm),
             Self::InlineString(text) => PyStr::Inline(*text).py_hash(vm),
-            Self::InternBytes(bytes_id) => Ok(Some(vm.interns.bytes_hash(*bytes_id))),
-            Self::InternLongInt(long_int_id) => Ok(Some(vm.interns.long_int_hash(*long_int_id))),
+            Self::InternBytes(bytes_id) => Ok(Some(vm.interns.bytes_hash(*bytes_id, vm.heap.hash_scheme()))),
+            Self::InternLongInt(long_int_id) => Ok(Some(vm.interns.long_int_hash(*long_int_id, vm.heap.hash_scheme()))),
             // Bool and int hash directly as their value, and are equivalent
             Self::Bool(b) => Ok(Some(HashValue::new((*b).into()))),
             Self::Int(i) => Ok(Some(HashValue::new(i.cast_unsigned()))),
-            Self::Float(f) => Ok(Some(hash_f64(*f))),
+            Self::Float(f) => Ok(Some(hash_f64(*f, vm.heap.hash_scheme()))),
             // For heap-allocated values, dispatch to the per-type `py_hash`
             // impl. Types that benefit from caching (Str/Bytes/Tuple/
             // NamedTuple/FrozenSet/Path) carry an inline `cached_hash`;
@@ -1278,14 +1278,13 @@ impl Value {
             Self::Builtin(Builtins::Type(Type::Type)) => Ok(Some(hash_named("builtin", "type"))),
             Self::Builtin(Builtins::Type(ty)) => Ok(Some(hash_named("type", ty.name()))),
             // the `Debug` form carries the module too, so `time.sleep` and `asyncio.sleep` differ
-            Self::NativeMethod(method) => Ok(Some(hash_one((
-                "method_descriptor",
-                method.owner.legacy_index(),
-                method.name.raw(),
-            )))),
+            Self::NativeMethod(method) => Ok(Some(hash_one(
+                ("method_descriptor", method.owner.legacy_index(), method.name.raw()),
+                vm.heap.hash_scheme(),
+            ))),
             Self::ModuleFunction(function) => Ok(Some(hash_named("module_function", &format!("{function:?}")))),
             // Hash functions based on function ID
-            Self::DefFunction(f_id) => Ok(Some(hash_one(f_id))),
+            Self::DefFunction(f_id) => Ok(Some(hash_one(f_id, vm.heap.hash_scheme()))),
             Self::Marker(marker) => Ok(Some(hash_named("marker", marker.0.into()))),
             Self::Property(property) => Ok(Some(hash_named("property", property.name()))),
             #[cfg(feature = "memory-model-checks")]

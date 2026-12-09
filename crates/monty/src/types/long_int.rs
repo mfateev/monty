@@ -30,7 +30,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult},
-    hash::{HashValue, hash_python_long_int},
+    hash::{HashScheme, HashValue, hash_python_long_int},
     heap::{DropWithContext, Heap, HeapObjectRead, HeapReader},
     heap_data::HeapData,
     identity::Identity,
@@ -370,7 +370,7 @@ impl<'h> PyTrait<'h> for PyInt<'h> {
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
         match self {
             Self::Small(value) => Value::Int(*value).py_hash(vm),
-            Self::Interned(id) => Ok(Some(vm.interns.long_int_hash(*id))),
+            Self::Interned(id) => Ok(Some(vm.interns.long_int_hash(*id, vm.heap.hash_scheme()))),
             Self::Heap(value) => value.py_hash(vm),
         }
     }
@@ -1014,8 +1014,8 @@ impl LongInt {
     /// hashing the i64 directly. This ensures dict key consistency - e.g.,
     /// `hash(5)` must equal `hash(LongInt(5))`. Delegates to the canonical
     /// helper so that interned and heap `int` values hash identically.
-    pub fn hash(&self) -> HashValue {
-        hash_python_long_int(&self.0)
+    pub fn hash(&self, scheme: HashScheme) -> HashValue {
+        hash_python_long_int(&self.0, scheme)
     }
 
     /// Returns a reference to the inner `BigInt`.
@@ -1252,7 +1252,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, LongInt> {
     }
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(self.get(vm.heap).hash()))
+        Ok(Some(self.get(vm.heap).hash(vm.heap.hash_scheme())))
     }
 
     fn py_repr_fmt(&self, f: &mut impl Write, vm: &mut VM<'h>, _heap_ids: &mut LazyHeapSet) -> RunResult<()> {

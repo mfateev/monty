@@ -32,6 +32,7 @@ mod predicate;
 mod prepare;
 mod py_attrs;
 mod py_value;
+mod rehash;
 mod repl;
 mod resource_checks;
 mod run;
@@ -67,10 +68,11 @@ pub fn builtin_module_names() -> Vec<&'static str> {
 
 pub use crate::{
     dump_format::{
-        DUMP_VERSION, Dump, DumpDecodeError, DumpEncodeError, DumpError, MIN_SUPPORTED_DUMP_VERSION, Session,
-        SessionRef, dump,
+        DUMP_VERSION, Dump, DumpDecodeError, DumpEncodeError, DumpError, DumpRehashedError, MIN_SUPPORTED_DUMP_VERSION,
+        Session, SessionMut, SessionRef, dump, dump_rehashed,
     },
     parse::type_check_nesting_exception,
+    rehash::RehashError,
     repl::{
         CheckedSource, MontyRepl, ReplContinuationMode, ReplFunctionCall, ReplNameLookup, ReplOsCall, ReplProgress,
         ReplResolveFutures, ReplStartError, detect_repl_continuation_mode,

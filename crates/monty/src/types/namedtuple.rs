@@ -35,7 +35,7 @@ use crate::{
     defer_drop, defer_drop_mut,
     dump_upgrade::names::StoredNames,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult},
-    hash::{HashValue, StableHasher, identity_hash},
+    hash::{HashValue, PyHasher, identity_hash},
     heap::{
         DropGuard, DropWithContext, Heap, HeapData, HeapId, HeapItem, HeapObjectRead, HeapRead, HeapReadOutput,
         HeapReader,
@@ -96,6 +96,10 @@ pub(crate) struct NamedTuple {
 }
 
 impl NamedTuple {
+    /// Forgets the cached hash, which goes stale when the heap's hash scheme changes.
+    pub(crate) fn clear_cached_hash(&self) {
+        self.cached_hash.set(None);
+    }
     /// The values, in field order.
     pub(crate) fn items(&self) -> &[Value] {
         &self.items
@@ -281,7 +285,7 @@ impl<'h> HeapRead<'h, NamedTuple> {
         if let Some(cached) = self.get(vm.heap).cached_hash.get() {
             return Ok(Ok(cached));
         }
-        let mut hasher = StableHasher::new();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         let iter = self.iter(vm)?;
         defer_drop_mut!(iter, vm);
         while let Some(item) = iter.next(vm)? {
@@ -894,8 +898,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, NamedTupleClass> {
         ))
     }
 
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_repr_fmt(&self, f: &mut impl Write, vm: &mut VM<'h>, _heap_ids: &mut LazyHeapSet) -> RunResult<()> {

@@ -17,7 +17,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcTypeExt, ExceptionValue, RunResult},
-    hash::{HashValue, StableHasher},
+    hash::{HashScheme, HashValue, PyHasher},
     heap::{HeapId, HeapItem, HeapObjectRead},
     intern::FunctionId,
     types::{LazyHeapSet, LongInt, PyTrait, Type, TypeRef, str::PyStr},
@@ -586,7 +586,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Closure> {
 
     /// Hashes by `def`, so a closure and its equal share a bucket.
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(hash_func_id(self.get(vm.heap).func_id)))
+        Ok(Some(hash_func_id(self.get(vm.heap).func_id, vm.heap.hash_scheme())))
     }
 
     fn py_bool(&self, _: &mut VM<'h>) -> RunResult<bool> {
@@ -638,7 +638,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, FunctionDefaults> {
     }
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(hash_func_id(self.get(vm.heap).func_id)))
+        Ok(Some(hash_func_id(self.get(vm.heap).func_id, vm.heap.hash_scheme())))
     }
 
     fn py_bool(&self, _: &mut VM<'h>) -> RunResult<bool> {
@@ -676,8 +676,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, FunctionDefaults> {
 }
 
 /// Hashes a function identity, the hash both `def` representations report.
-fn hash_func_id(func_id: FunctionId) -> HashValue {
-    let mut hasher = StableHasher::new();
+fn hash_func_id(func_id: FunctionId, scheme: HashScheme) -> HashValue {
+    let mut hasher = PyHasher::new(scheme);
     func_id.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }

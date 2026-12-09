@@ -714,6 +714,11 @@ impl Program {
     /// A program with no code, for in-module tests that need a VM.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
+        Self::empty()
+    }
+
+    /// A program with no code, for a VM that only runs native helpers.
+    pub(crate) fn empty() -> Self {
         Self {
             module_code: Arc::new(Code::empty()),
             code: Arc::from(""),

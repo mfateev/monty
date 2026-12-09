@@ -15,7 +15,6 @@ use std::{
     str::FromStr,
 };
 
-use ahash::AHasher;
 use monty_macros::pyattrs;
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +25,7 @@ use crate::{
     defer_drop, defer_drop_mut,
     exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException},
     frozen::{FrozenFunction, FrozenFunctions},
-    hash::{HashValue, identity_hash},
+    hash::{HashValue, PyHasher, identity_hash},
     heap::{ContainsHeap, DropWithContext, HeapData, HeapId, HeapItem, HeapObjectRead},
     intern::StaticStrings,
     modules::{StandardLib, typing},
@@ -565,14 +564,15 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, ForwardRef> {
             )
         };
         defer_drop!(parts, vm);
-        let mut hasher = AHasher::default();
+        let scheme = vm.heap.hash_scheme();
+        let mut hasher = PyHasher::new(scheme);
         is_class.hash(&mut hasher);
         // A dict's identity is its heap id, which the hash must not persist across dumps
         // under another meaning; dict and set entries rehash a reference by these parts.
         match globals {
             None => 0u8.hash(&mut hasher),
             Some(FrameGlobals::Slots) => 1u8.hash(&mut hasher),
-            Some(FrameGlobals::Dict(id)) => identity_hash(id).hash(&mut hasher),
+            Some(FrameGlobals::Dict(id)) => identity_hash(id, scheme).hash(&mut hasher),
         }
         for part in parts {
             let Some(hash) = part.py_hash(vm)? else {

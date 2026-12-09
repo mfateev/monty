@@ -16,7 +16,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult},
-    hash::{HashValue, StableHasher},
+    hash::{HashScheme, HashValue, PyHasher},
     heap::{Heap, HeapId, HeapItem, HeapObjectRead},
     intern::StaticStrings,
     py_attrs::PyAttrs,
@@ -270,8 +270,10 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Range> {
         let b = other.get(vm.heap);
         // Compare ranges by their actual sequences, not parameters.
         // Two ranges are equal if they produce the same elements.
-        let len1 = a.len();
-        let len2 = b.len();
+        // The exact length: `len()` saturates on 32-bit targets, which would make
+        // ranges longer than `usize::MAX` equal whenever they share a start and step.
+        let len1 = a.len_i128();
+        let len2 = b.len_i128();
         Ok(Some(if len1 != len2 {
             false
         } else if len1 == 0 {
@@ -293,9 +295,17 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Range> {
         // would break `hash(a) == hash(b)` for equal ranges like `range(0, 1, 1)`
         // and `range(0, 2, 2)`.
         let r = self.get(vm.heap);
-        let len = r.len();
-        let mut hasher = StableHasher::new();
-        len.hash(&mut hasher);
+        let len = r.len_i128();
+        let scheme = vm.heap.hash_scheme();
+        let mut hasher = PyHasher::new(scheme);
+        if scheme == HashScheme::Native {
+            // Dumps before version 19 hashed the length saturated to `usize`.
+            r.len().hash(&mut hasher);
+        } else {
+            u64::try_from(len)
+                .expect("a range with i64 bounds has fewer than 2^64 elements")
+                .hash(&mut hasher);
+        }
         if len > 0 {
             r.start.hash(&mut hasher);
             if len > 1 {

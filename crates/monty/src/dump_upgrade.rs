@@ -4,7 +4,9 @@
 //! An upgrade fits a change that alters what stored data *means* while the old
 //! data still decodes and holds everything needed to rebuild the new form. A
 //! change to one value's stored shape is a `#[serde(from)]` shim on that type
-//! instead; bytecode, operand layouts and persisted hashes need the floor raised.
+//! instead; bytecode and operand layouts need the floor raised. Persisted
+//! hashes are the exception: a heap records its `HashScheme`, older dumps keep
+//! the native one, and `crate::dump_rehashed` converts them on request.
 //!
 //! Rules every upgrade follows:
 //! - It branches on the header version, never on the data's shape, and current

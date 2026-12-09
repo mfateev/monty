@@ -100,13 +100,16 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, BoundMethod> {
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
         let bound = self.get(vm.heap);
         Ok(Some(if let Value::NativeMethod(method) = bound.func {
-            hash_one((
-                method.owner.legacy_index(),
-                method.name.raw(),
-                Identity::new(&bound.instance).encoded(),
-            ))
+            hash_one(
+                (
+                    method.owner.legacy_index(),
+                    method.name.raw(),
+                    Identity::new(&bound.instance).encoded(),
+                ),
+                vm.heap.hash_scheme(),
+            )
         } else {
-            identity_hash(self.id())
+            identity_hash(self.id(), vm.heap.hash_scheme())
         }))
     }
 

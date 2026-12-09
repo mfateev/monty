@@ -65,6 +65,15 @@ pub(crate) struct LruCache {
 }
 
 impl LruCache {
+    /// The call-key table, for `crate::rehash`.
+    pub(crate) fn hash_table(&self) -> &PyHashTable<CacheEntry> {
+        &self.cache
+    }
+
+    /// The call-key table, for `crate::rehash`.
+    pub(crate) fn hash_table_mut(&mut self) -> &mut PyHashTable<CacheEntry> {
+        &mut self.cache
+    }
     /// Wraps `func` (taking ownership), or, with `None`, stands in as the
     /// decorator that will wrap the next callable it is given.
     fn new(func: Option<Value>, maxsize: Option<u64>, typed: bool) -> Self {
@@ -378,8 +387,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, LruCache> {
 
     /// Cached functions hash by identity, as CPython's do — the wrapper defines
     /// neither `__eq__` nor `__hash__`.
-    fn py_hash(&self, _: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_repr_fmt(&self, f: &mut impl Write, _: &mut VM<'h>, _: &mut LazyHeapSet) -> RunResult<()> {
@@ -483,6 +492,11 @@ impl TableEntry for CacheEntry {
 
     fn hash(&self) -> u64 {
         self.hash
+    }
+
+    #[inline]
+    fn set_hash(&mut self, hash: u64) {
+        self.hash = hash;
     }
 
     fn tombstone() -> Self {

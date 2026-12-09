@@ -16,7 +16,7 @@ use std::{
     mem,
 };
 
-use ahash::{AHashMap, AHasher};
+use ahash::AHashMap;
 use serde::{Deserialize, Serialize};
 use smallvec::{SmallVec, smallvec};
 
@@ -26,7 +26,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop, defer_drop_mut,
     exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException, unhashable_type_message},
-    hash::HashValue,
+    hash::{HashValue, PyHasher},
     heap::{
         ContainsHeap, DropGuard, DropWithContext, HeapData, HeapId, HeapItem, HeapObjectRead, HeapReadOutput,
         HeapReader,
@@ -295,7 +295,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, GenericAlias> {
         let Some(args_hash) = args_hash else {
             return Ok(None);
         };
-        let mut hasher = AHasher::default();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         // Dicts and sets persist hashes: a builtin origin hashes by Type's
         // original discriminant, a form by its name, which never move.
         match origin {
@@ -719,7 +719,7 @@ fn literal_hash(args: &Value, vm: &mut VM<'_>) -> RunResult<Option<HashValue>> {
         let Some(hash) = item.py_hash(vm)? else {
             return Ok(None);
         };
-        let mut hasher = AHasher::default();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         item.py_type(vm).hash(&mut hasher);
         hash.hash(&mut hasher);
         combined = combined.wrapping_add(hasher.finish());

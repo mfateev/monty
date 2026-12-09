@@ -20,9 +20,10 @@
 //!   would silently miss.
 //! * [`RESERVED_STRING_HASHES`] — lazily computed hashes for the reserved ASCII
 //!   single-character strings and the empty string.
-//! * [`StableHasher`] — the hasher behind every Python hash that is not an
+//! * [`PyHasher`] — the hasher behind every Python hash that is not an
 //!   integer's own value. Dict and set entries persist their hash in dumps, so
-//!   it must not change with the Rust toolchain or the target platform.
+//!   it must not change with the Rust toolchain, and under
+//!   [`HashScheme::Stable`] not with the target platform either.
 
 use std::{
     fmt,
@@ -127,7 +128,7 @@ impl<'de> serde::Deserialize<'de> for HashValue {
 /// Hashes a float so that an integral value hashes like the equal `int`
 /// (`hash(1.0) == hash(1)`, `2.0**100` like `2**100`), which dict lookup
 /// across the numeric tower relies on; anything else hashes its bits.
-pub(crate) fn hash_f64(f: f64) -> HashValue {
+pub(crate) fn hash_f64(f: f64, scheme: HashScheme) -> HashValue {
     // 2^63, the first power of two past i64::MAX (exactly representable).
     const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
     if f.fract() != 0.0 || !f.is_finite() {
@@ -136,44 +137,97 @@ pub(crate) fn hash_f64(f: f64) -> HashValue {
         #[expect(clippy::cast_possible_truncation)]
         HashValue::new((f as i64).cast_unsigned())
     } else {
-        hash_python_long_int(&BigInt::from_f64(f).expect("finite f64 converts to BigInt"))
+        hash_python_long_int(&BigInt::from_f64(f).expect("finite f64 converts to BigInt"), scheme)
+    }
+}
+
+/// Whether native-width, native-order integer bytes are what
+/// [`HashScheme::Stable`] feeds the hasher anyway, so the two schemes agree.
+const NATIVE_IS_STABLE: bool = cfg!(all(target_pointer_width = "64", target_endian = "little"));
+
+/// How [`PyHasher`] turns integers into bytes, which decides what every
+/// non-`str` hash is.
+///
+/// Dict and set entries keep their hash in dumps, and a loaded table is
+/// reindexed from those stored hashes, so a heap must keep hashing the way it
+/// did when the entries were stored. Each heap records its scheme and dumps it.
+/// New heaps use [`Stable`](Self::Stable); a heap loaded from a dump older than
+/// version 19 has no recorded scheme and keeps [`Native`](Self::Native) until
+/// [`crate::dump_rehashed`] converts it.
+///
+/// The schemes agree on 64-bit little-endian targets, so there `Native` costs
+/// nothing and changes nothing. Strings and names hash the same under both:
+/// they feed only bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum HashScheme {
+    /// Integers in native width and byte order, which is what `std`'s
+    /// `DefaultHasher` fed SipHash-1-3 before dump version 19. Hashes differ
+    /// between 32-bit, 64-bit and big-endian targets.
+    Native,
+    /// Integers as little-endian bytes, with `usize`/`isize` widened to 64 bits:
+    /// the same hashes on every target.
+    Stable,
+}
+
+impl HashScheme {
+    /// The scheme of a heap whose dump predates recorded schemes.
+    pub(crate) const fn legacy() -> Self {
+        Self::Native
+    }
+
+    /// Whether this scheme feeds integers differently from [`Stable`](Self::Stable)
+    /// on this target, so a hash cached under `Stable` cannot be reused.
+    #[inline]
+    pub(crate) const fn differs_from_stable(self) -> bool {
+        matches!(self, Self::Native) && !NATIVE_IS_STABLE
     }
 }
 
 /// The hasher for every Python hash that is not an integer's own value.
 ///
-/// Dict and set entries keep their hash in dumps, and a loaded table is
-/// reindexed from those stored hashes, so a hash computed after loading must
-/// equal the one computed before dumping. `std`'s `DefaultHasher` does not
-/// promise that: its algorithm may change between Rust releases, and it hashes
-/// `usize` (heap IDs, slice length prefixes) and other integers in native width
-/// and byte order, so wasm32 and 64-bit builds disagree.
-///
-/// This is SipHash-1-3 with zero keys, the algorithm `DefaultHasher::new()`
-/// uses today, fed every integer as little-endian bytes with `usize`/`isize`
-/// widened to 64 bits. On 64-bit little-endian targets that is the byte
-/// stream `DefaultHasher` sees, so hashes in existing dumps from those
-/// targets stay valid. The pinned values in this module's tests guard it.
+/// SipHash-1-3 with zero keys, the algorithm `DefaultHasher::new()` uses today,
+/// pinned through `siphasher` so a Rust release cannot change it. Integers are
+/// encoded according to the heap's [`HashScheme`]. The pinned values in this
+/// module's tests guard both.
 #[derive(Debug, Clone)]
-pub(crate) struct StableHasher(SipHasher13);
+pub(crate) struct PyHasher {
+    sip: SipHasher13,
+    /// Feed integers in native width and order ([`HashScheme::Native`] on a
+    /// target where that differs from [`HashScheme::Stable`]).
+    native: bool,
+}
 
-impl StableHasher {
-    /// A hasher in the fixed initial state.
+impl PyHasher {
+    /// A hasher in the fixed initial state, encoding integers per `scheme`.
     #[inline]
-    pub fn new() -> Self {
-        Self(SipHasher13::new_with_keys(0, 0))
+    pub fn new(scheme: HashScheme) -> Self {
+        Self {
+            sip: SipHasher13::new_with_keys(0, 0),
+            native: scheme.differs_from_stable(),
+        }
     }
 }
 
-impl Hasher for StableHasher {
+/// Writes an integer in native order under [`HashScheme::Native`], little-endian otherwise.
+macro_rules! write_int {
+    ($self:ident, $i:ident) => {
+        if $self.native {
+            $self.write(&$i.to_ne_bytes());
+        } else {
+            $self.write(&$i.to_le_bytes());
+        }
+    };
+}
+
+impl Hasher for PyHasher {
     #[inline]
     fn finish(&self) -> u64 {
-        self.0.finish()
+        self.sip.finish()
     }
 
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        self.0.write(bytes);
+        self.sip.write(bytes);
     }
 
     #[inline]
@@ -183,45 +237,54 @@ impl Hasher for StableHasher {
 
     #[inline]
     fn write_u16(&mut self, i: u16) {
-        self.write(&i.to_le_bytes());
+        write_int!(self, i);
     }
 
     #[inline]
     fn write_u32(&mut self, i: u32) {
-        self.write(&i.to_le_bytes());
+        write_int!(self, i);
     }
 
     #[inline]
     fn write_u64(&mut self, i: u64) {
-        self.write(&i.to_le_bytes());
+        write_int!(self, i);
     }
 
     #[inline]
     fn write_u128(&mut self, i: u128) {
-        self.write(&i.to_le_bytes());
+        write_int!(self, i);
     }
 
-    /// Widened so 32-bit targets hash heap IDs and length prefixes like 64-bit ones.
+    /// Widened under [`HashScheme::Stable`] so 32-bit targets hash heap IDs and
+    /// length prefixes like 64-bit ones.
     #[inline]
     fn write_usize(&mut self, i: usize) {
-        self.write_u64(i as u64);
+        if self.native {
+            self.write(&i.to_ne_bytes());
+        } else {
+            self.write_u64(i as u64);
+        }
     }
 
     /// Sign-extended for the same reason as [`write_usize`](Self::write_usize).
     #[inline]
     fn write_isize(&mut self, i: isize) {
-        self.write_u64((i as i64).cast_unsigned());
+        if self.native {
+            self.write(&i.to_ne_bytes());
+        } else {
+            self.write_u64((i as i64).cast_unsigned());
+        }
     }
 }
 
-/// Hashes any `Hash` value with a fresh [`StableHasher`].
+/// Hashes any `Hash` value with a fresh [`PyHasher`].
 ///
 /// Keeps the hasher boilerplate in one place for the cold `Value::py_hash` arms
 /// (functions, named builtins, heap identities), so the hot arms (int/str/ref)
 /// never pay for constructing a hasher they don't use.
 #[inline]
-pub(crate) fn hash_one(value: impl Hash) -> HashValue {
-    let mut hasher = StableHasher::new();
+pub(crate) fn hash_one(value: impl Hash, scheme: HashScheme) -> HashValue {
+    let mut hasher = PyHasher::new(scheme);
     value.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }
@@ -232,26 +295,28 @@ pub(crate) fn hash_one(value: impl Hash) -> HashValue {
 /// instances, bound methods, and cells (CPython's default for objects without
 /// a user `__hash__`). Keeps the hasher boilerplate in one place.
 #[inline]
-pub(crate) fn identity_hash(id: HeapId) -> HashValue {
-    hash_one(id)
+pub(crate) fn identity_hash(id: HeapId, scheme: HashScheme) -> HashValue {
+    hash_one(id, scheme)
 }
 
 /// Hashes a value with no heap identity (a builtin, type, marker or singleton)
 /// by its stable name. Dict and set entries persist their hash in dumps, so a
 /// hash tied to an enum's declaration order would break lookups in older dumps
 /// once a variant is inserted. `kind` keeps `int` apart from the string `'int'`.
+/// Strings feed only bytes, so every [`HashScheme`] gives the same hash.
 pub(crate) fn hash_named(kind: &'static str, name: &str) -> HashValue {
-    hash_one((kind, name))
+    hash_one((kind, name), HashScheme::Stable)
 }
 
 /// Hashes a string using the canonical Python-string hash function.
 ///
 /// Both heap-allocated `HeapStr` values and interned strings must use this so
 /// that an interned `"foo"` and a heap `"foo"` hash identically — required
-/// for dict-key consistency.
+/// for dict-key consistency. A string feeds only bytes, so every
+/// [`HashScheme`] gives the same hash and cached string hashes never go stale.
 #[inline]
 pub(crate) fn hash_python_str(s: &str) -> HashValue {
-    let mut hasher = StableHasher::new();
+    let mut hasher = PyHasher::new(HashScheme::Stable);
     s.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }
@@ -261,8 +326,8 @@ pub(crate) fn hash_python_str(s: &str) -> HashValue {
 /// Counterpart to [`hash_python_str`] for `bytes`. Used by both heap `Bytes`
 /// and the interned bytes table.
 #[inline]
-pub(crate) fn hash_python_bytes(b: &[u8]) -> HashValue {
-    let mut hasher = StableHasher::new();
+pub(crate) fn hash_python_bytes(b: &[u8], scheme: HashScheme) -> HashValue {
+    let mut hasher = PyHasher::new(scheme);
     b.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }
@@ -271,16 +336,16 @@ pub(crate) fn hash_python_bytes(b: &[u8]) -> HashValue {
 ///
 /// For values that fit in `i64`, returns `i.cast_unsigned()` so that
 /// `hash(LongInt(5)) == hash(Value::Int(5))`. For larger values, falls back
-/// to hashing `(sign, little-endian bytes)` via [`StableHasher`].
+/// to hashing `(sign, little-endian bytes)` via [`PyHasher`].
 ///
 /// Used by heap `LongInt::py_hash` and by `Interns::long_int_hash` so that
 /// interned and heap-allocated long ints with equal value hash identically.
 #[inline]
-pub(crate) fn hash_python_long_int(bi: &BigInt) -> HashValue {
+pub(crate) fn hash_python_long_int(bi: &BigInt, scheme: HashScheme) -> HashValue {
     if let Some(i) = bi.to_i64() {
         HashValue::new(i.cast_unsigned())
     } else {
-        let mut hasher = StableHasher::new();
+        let mut hasher = PyHasher::new(scheme);
         let (sign, bytes) = bi.to_bytes_le();
         sign.hash(&mut hasher);
         bytes.hash(&mut hasher);
@@ -338,19 +403,21 @@ impl<T: AsRef<str>> WithHash<T> {
 }
 
 impl WithHash<Vec<u8>> {
-    /// Construct from an owned `Vec<u8>`, hashing via [`hash_python_bytes`].
+    /// Construct from an owned `Vec<u8>`, hashing via [`hash_python_bytes`]
+    /// under [`HashScheme::Stable`]; `Interns::bytes_hash` recomputes for others.
     #[inline]
     pub fn for_bytes(value: Vec<u8>) -> Self {
-        let hash = hash_python_bytes(&value);
+        let hash = hash_python_bytes(&value, HashScheme::Stable);
         Self { value, hash }
     }
 }
 
 impl WithHash<BigInt> {
-    /// Construct from an owned `BigInt`, hashing via [`hash_python_long_int`].
+    /// Construct from an owned `BigInt`, hashing via [`hash_python_long_int`]
+    /// under [`HashScheme::Stable`]; `Interns::long_int_hash` recomputes for others.
     #[inline]
     pub fn for_long_int(value: BigInt) -> Self {
-        let hash = hash_python_long_int(&value);
+        let hash = hash_python_long_int(&value, HashScheme::Stable);
         Self { value, hash }
     }
 }
@@ -470,7 +537,7 @@ mod tests {
 
     /// Dict and set entries persist these hashes in dumps, so any change here
     /// breaks lookups in every existing dump. They equal what `DefaultHasher`
-    /// produced on 64-bit little-endian targets when [`StableHasher`] replaced it.
+    /// produced on 64-bit little-endian targets when [`PyHasher`] replaced it.
     #[test]
     fn hashes_are_pinned() {
         let big = BigInt::from(u64::MAX) * 3;
@@ -478,33 +545,81 @@ mod tests {
             ("str ''", hash_python_str(""), 0x3040_6ea5_23c5_3def),
             ("str 'abc'", hash_python_str("abc"), 0xef09_e0f4_895a_251d),
             ("str 'héllo'", hash_python_str("héllo"), 0xe736_16f2_6c73_b87f),
-            ("bytes b'abc'", hash_python_bytes(b"abc"), 0x4aa3_e4b3_4416_e6c9),
-            ("int 3 * u64::MAX", hash_python_long_int(&big), 0x610d_e7e5_6997_874f),
+            (
+                "bytes b'abc'",
+                hash_python_bytes(b"abc", HashScheme::Stable),
+                0x4aa3_e4b3_4416_e6c9,
+            ),
+            (
+                "int 3 * u64::MAX",
+                hash_python_long_int(&big, HashScheme::Stable),
+                0x610d_e7e5_6997_874f,
+            ),
             (
                 "identity HeapId(7)",
-                identity_hash(HeapId::from_index(7)),
+                identity_hash(HeapId::from_index(7), HashScheme::Stable),
                 0x6634_b0bd_a4fe_8a7b,
             ),
             ("named type int", hash_named("type", "int"), 0xa24c_8d1b_9a2a_4243),
             (
                 "hash tuple (1, 2)",
-                hash_one((HashValue::new(1), HashValue::new(2))),
+                hash_one((HashValue::new(1), HashValue::new(2)), HashScheme::Stable),
                 0xfb05_8313_e620_1d48,
             ),
-            ("i64 -5", hash_one(-5_i64), 0x4ca5_fd6a_a5c0_0243),
-            ("u32 9", hash_one(9_u32), 0xe9ee_bb75_691e_b57f),
-            ("bool true", hash_one(true), 0x44bc_103b_1f85_40ed),
+            ("i64 -5", hash_one(-5_i64, HashScheme::Stable), 0x4ca5_fd6a_a5c0_0243),
+            ("u32 9", hash_one(9_u32, HashScheme::Stable), 0xe9ee_bb75_691e_b57f),
+            ("bool true", hash_one(true, HashScheme::Stable), 0x44bc_103b_1f85_40ed),
         ];
         for (name, hash, expected) in cases {
             assert_eq!(hash.raw(), expected, "{name}");
         }
     }
 
-    /// Heap IDs and slice length prefixes are `usize`; 32-bit targets such as
-    /// wasm32 must hash them like 64-bit ones.
+    /// Heap IDs and slice length prefixes are `usize`; under the stable scheme
+    /// 32-bit targets such as wasm32 must hash them like 64-bit ones.
     #[test]
     fn pointer_sized_integers_hash_as_64_bit() {
-        assert_eq!(hash_one(7_usize), hash_one(7_u64));
-        assert_eq!(hash_one(-7_isize), hash_one(-7_i64));
+        assert_eq!(
+            hash_one(7_usize, HashScheme::Stable),
+            hash_one(7_u64, HashScheme::Stable)
+        );
+        assert_eq!(
+            hash_one(-7_isize, HashScheme::Stable),
+            hash_one(-7_i64, HashScheme::Stable)
+        );
+    }
+
+    /// Heaps loaded from dumps before version 19 stored what `DefaultHasher`
+    /// produced on the target that wrote them; the native scheme must reproduce
+    /// it on every target, not just this one's word size and byte order.
+    #[test]
+    #[expect(clippy::disallowed_types, reason = "the reference the native scheme must match")]
+    fn native_scheme_matches_default_hasher() {
+        use std::hash::DefaultHasher;
+
+        fn both(value: impl Hash) -> (u64, u64) {
+            let mut native = PyHasher::new(HashScheme::Native);
+            value.hash(&mut native);
+            let mut reference = DefaultHasher::new();
+            value.hash(&mut reference);
+            (native.finish(), reference.finish())
+        }
+        let big: BigInt = BigInt::from(u64::MAX) * 3;
+        let cases = [
+            ("usize", both(7_usize)),
+            ("isize", both(-7_isize)),
+            ("u16", both(9_u16)),
+            ("u32", both(9_u32)),
+            ("i64", both(-5_i64)),
+            ("u128", both(u128::MAX - 1)),
+            ("bool", both(true)),
+            ("str pair", both(("type", "int"))),
+            ("bytes", both(&b"abc"[..])),
+            ("big int", both(big.to_bytes_le())),
+            ("heap id", both(HeapId::from_index(7))),
+        ];
+        for (name, (native, reference)) in cases {
+            assert_eq!(native, reference, "{name}");
+        }
     }
 }

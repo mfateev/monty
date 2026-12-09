@@ -323,7 +323,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Union> {
             let Some(hash) = member.py_hash(vm)? else {
                 return Ok(None);
             };
-            combined = combined.wrapping_add(hash_one(hash).raw());
+            combined = combined.wrapping_add(hash_one(hash, vm.heap.hash_scheme()).raw());
         }
         Ok(Some(HashValue::new(combined)))
     }

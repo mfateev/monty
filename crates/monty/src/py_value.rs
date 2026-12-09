@@ -589,11 +589,11 @@ impl<'h> PyTrait<'h> for PyValue<'h> {
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
         forward_py_value!(self, |value| value.py_hash(vm), {
-            Self::Cell(value) => Ok(Some(identity_hash(value.id()))),
-            Self::Module(value) => Ok(Some(identity_hash(value.id()))),
-            Self::Task(value) => Ok(Some(identity_hash(value.id()))),
-            Self::GatherFuture(value) => Ok(Some(identity_hash(value.id()))),
-            Self::ExternalFuture(value) => Ok(Some(identity_hash(value.id()))),
+            Self::Cell(value) => Ok(Some(identity_hash(value.id(), vm.heap.hash_scheme()))),
+            Self::Module(value) => Ok(Some(identity_hash(value.id(), vm.heap.hash_scheme()))),
+            Self::Task(value) => Ok(Some(identity_hash(value.id(), vm.heap.hash_scheme()))),
+            Self::GatherFuture(value) => Ok(Some(identity_hash(value.id(), vm.heap.hash_scheme()))),
+            Self::ExternalFuture(value) => Ok(Some(identity_hash(value.id(), vm.heap.hash_scheme()))),
             Self::Undefined => Value::Undefined.py_hash(vm),
             Self::Ellipsis => Value::Ellipsis.py_hash(vm),
             Self::NotImplemented => Value::NotImplemented.py_hash(vm),
@@ -1107,7 +1107,10 @@ mod tests {
             let cell_id = vm.heap.allocate(HeapData::Cell(CellValue(Value::None)));
             let cell = Value::Ref(cell_id);
             defer_drop!(cell, vm);
-            assert_eq!(cell.py_value(vm).py_hash(vm).unwrap(), Some(identity_hash(cell_id)));
+            assert_eq!(
+                cell.py_value(vm).py_hash(vm).unwrap(),
+                Some(identity_hash(cell_id, vm.heap.hash_scheme()))
+            );
 
             let exception = ExceptionValue::allocate(SimpleException::new(ExcType::ValueError, None), vm.heap);
             defer_drop!(exception, vm);

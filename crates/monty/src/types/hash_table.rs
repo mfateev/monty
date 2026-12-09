@@ -76,6 +76,10 @@ pub(crate) trait TableEntry {
     /// user `__hash__` on something already in the table.
     fn hash(&self) -> u64;
 
+    /// Replaces the cached hash, for a heap switching its hash scheme
+    /// (`crate::rehash`); the table must be reindexed afterwards.
+    fn set_hash(&mut self, hash: u64);
+
     /// A dead slot, left behind by a deletion so later slots keep their index.
     ///
     /// Must hold no heap reference: a tombstone is skipped by the refcount and
@@ -421,6 +425,22 @@ impl<E: TableEntry> PyHashTable<E> {
     /// Drops every tombstone and renumbers `indices` onto the survivors.
     fn compact(&mut self) {
         self.entries.retain(E::is_live);
+        self.reindex();
+    }
+
+    /// The cached hash of every live entry, in iteration order.
+    pub(crate) fn live_hashes(&self) -> Vec<u64> {
+        self.live().map(E::hash).collect()
+    }
+
+    /// Replaces the cached hash of every live entry, in iteration order, and
+    /// rebuilds the buckets. Slots keep their numbers, so cursors stay valid.
+    pub(crate) fn set_live_hashes(&mut self, hashes: &[u64]) {
+        debug_assert_eq!(hashes.len(), self.len(), "one hash per live entry");
+        let mut hashes = hashes.iter();
+        for entry in self.entries.iter_mut().filter(|entry| entry.is_live()) {
+            entry.set_hash(*hashes.next().expect("one hash per live entry"));
+        }
         self.reindex();
     }
 
@@ -1187,6 +1207,10 @@ mod tests {
 
         fn hash(&self) -> u64 {
             self.0.hash()
+        }
+
+        fn set_hash(&mut self, hash: u64) {
+            self.0.set_hash(hash);
         }
 
         fn tombstone() -> Self {

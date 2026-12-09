@@ -18,7 +18,7 @@ use crate::{
     defer_drop,
     dump_upgrade::names::StoredNames,
     exception_private::{ExcType, ExcTypeExt, RunResult},
-    hash::{HashValue, StableHasher},
+    hash::{HashValue, PyHasher},
     heap::{
         BorrowedHeapRead, BorrowedHeapReadMut, DropGuard, DropWithContext, Heap, HeapData, HeapId, HeapItem,
         HeapObjectRead, HeapRead, HeapReadMut, HeapReader, heap_read_ref_as_field, heap_read_ref_as_field_mut,
@@ -61,6 +61,10 @@ pub(crate) struct HostClass {
 }
 
 impl HostClass {
+    /// The attribute dict, for `crate::rehash`.
+    pub(crate) fn dict_mut(&mut self) -> &mut Dict {
+        &mut self.attrs
+    }
     /// Creates a host class instance; ownership of `attrs` and of the
     /// `class_id` reference (a live [`HostClassType`] entry) transfers.
     #[must_use]
@@ -446,6 +450,10 @@ impl HostClassType {
 }
 
 impl HostClassType {
+    /// The class attribute dict, for `crate::rehash`.
+    pub(crate) fn dict_mut(&mut self) -> &mut Dict {
+        &mut self.attrs
+    }
     /// Returns a reference to the eager class attrs Dict.
     #[must_use]
     pub fn attrs(&self) -> &Dict {
@@ -517,7 +525,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, HostClassType> {
     /// Hashes by class identity alone, consistent with `py_eq_impl` (the name
     /// can be overwritten by a re-send, so it must not take part).
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        let mut hasher = StableHasher::new();
+        let mut hasher = PyHasher::new(vm.heap.hash_scheme());
         self.get(vm.heap).type_id.hash(&mut hasher);
         Ok(Some(HashValue::new(hasher.finish())))
     }

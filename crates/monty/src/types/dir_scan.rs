@@ -188,8 +188,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, DirScan> {
         Ok(None)
     }
 
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_is_iterable(&self, vm: &VM<'h>) -> bool {

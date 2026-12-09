@@ -21,6 +21,7 @@ use serde::{de::Error as _, ser::SerializeStruct};
 
 use crate::{
     asyncio::{Awaiter, ExternalFutureState, GatherState, TaskFutureState, WaitFutureState},
+    hash::HashScheme,
     types::{ExtFunction, HostClassType, TimeZone, Tuple, TypeRef, decimal::py_context::DecimalSlot},
     value::Value,
 };
@@ -285,6 +286,12 @@ impl<'a> HeapReader<'a> {
     /// Borrows the tracker independently of subsequent heap mutations.
     pub fn tracker(&self) -> &'a ResourceTracker {
         self.tracker
+    }
+
+    /// How values on this heap hash; see [`HashScheme`].
+    #[inline]
+    pub(crate) fn hash_scheme(&self) -> HashScheme {
+        self.heap.hash_scheme
     }
 
     /// Resolves a `HeapId` to a stable, branded [`HeapPtr<'a>`] for its entry.
@@ -1218,6 +1225,11 @@ pub(crate) struct Heap {
     /// Created lazily by `types::decimal::py_context`. Kept here rather than on the VM so the
     /// current context outlives each VM, as the heap does across REPL feeds and dumps.
     decimal_contexts: [Option<HeapId>; DecimalSlot::COUNT],
+    /// How this heap hashes, fixed for its life because dict and set entries
+    /// keep their hashes: [`HashScheme::Stable`] for a new heap,
+    /// [`HashScheme::Native`] for one loaded from a dump before version 19
+    /// until [`crate::dump_rehashed`] converts it.
+    hash_scheme: HashScheme,
     /// Live sync and async external functions indexed by name without owning heap references.
     ///
     /// Uses `BTreeMap` to avoid large residual capacity from spikes of `ExtFunction` allocations.
@@ -1285,13 +1297,14 @@ impl ContainsHeap for TrackedHeap {
 
 impl serde::Serialize for TrackedHeap {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("Heap", 6)?;
+        let mut state = serializer.serialize_struct("Heap", 7)?;
         state.serialize_field("entries", &self.heap.entries)?;
         state.serialize_field("tracker", &self.tracker)?;
         state.serialize_field("purple_count", &self.heap.purple_count)?;
         state.serialize_field("allocations_since_gc", &self.heap.allocations_since_gc.get())?;
         state.serialize_field("timezone_utc", &self.heap.timezone_utc)?;
         state.serialize_field("decimal_contexts", &self.heap.decimal_contexts)?;
+        state.serialize_field("hash_scheme", &self.heap.hash_scheme)?;
         state.end()
     }
 }
@@ -1307,6 +1320,9 @@ impl<'de> serde::Deserialize<'de> for TrackedHeap {
             timezone_utc: Option<HeapId>,
             #[serde(default)]
             decimal_contexts: [Option<HeapId>; DecimalSlot::COUNT],
+            /// Absent before dump version 19, whose hashes are native.
+            #[serde(default = "HashScheme::legacy")]
+            hash_scheme: HashScheme,
         }
         let fields = HeapFields::deserialize(deserializer)?;
         let mut entries = fields.entries;
@@ -1325,6 +1341,7 @@ impl<'de> serde::Deserialize<'de> for TrackedHeap {
                 gc_disabled: false,
                 timezone_utc: fields.timezone_utc,
                 decimal_contexts: fields.decimal_contexts,
+                hash_scheme: fields.hash_scheme,
                 ext_function_cache,
                 boundary_index,
                 host_type_index,
@@ -1440,6 +1457,7 @@ impl Heap {
             gc_disabled: false,
             timezone_utc: None,
             decimal_contexts: [None; DecimalSlot::COUNT],
+            hash_scheme: HashScheme::Stable,
             ext_function_cache: BTreeMap::new(),
             boundary_index: BTreeMap::new(),
             host_type_index: BTreeMap::new(),
@@ -1461,6 +1479,38 @@ impl Heap {
         let empty_tuple = this.entries.allocate(new_entry);
         debug_assert_eq!(empty_tuple, EMPTY_TUPLE_ID);
         this
+    }
+
+    /// How values on this heap hash; see [`HashScheme`].
+    pub(crate) fn hash_scheme(&self) -> HashScheme {
+        self.hash_scheme
+    }
+
+    /// Visits every live entry's payload mutably, in index order, for a
+    /// one-off pass outside execution (`crate::rehash`).
+    pub(crate) fn for_each_data_mut(&mut self, mut visit: impl FnMut(HeapId, &mut HeapData)) {
+        for index in 0..self.entries.len() {
+            let id = HeapId::from_index(index);
+            if let Some(mut entry) = self.entries.entry(id) {
+                visit(id, entry.get_mut().data.0.get_mut());
+            }
+        }
+    }
+
+    /// Runs `f` on the payload of the live entry `id`, outside execution.
+    ///
+    /// # Panics
+    /// Panics if `id` is not a live entry.
+    pub(crate) fn with_data_mut<R>(&mut self, id: HeapId, f: impl FnOnce(&mut HeapData) -> R) -> R {
+        let mut entry = self.entries.entry(id).expect("a live heap entry");
+        f(entry.get_mut().data.0.get_mut())
+    }
+
+    /// Switches how values on this heap hash. Every stored and cached hash must
+    /// be recomputed to match before the heap is used again; only
+    /// `crate::rehash` does that.
+    pub(crate) fn set_hash_scheme(&mut self, scheme: HashScheme) {
+        self.hash_scheme = scheme;
     }
 
     /// The ids of the live entries `keep` accepts, in index order, for a one-off

@@ -45,6 +45,10 @@ pub(crate) struct Instance {
 }
 
 impl Instance {
+    /// The attribute dict, for `crate::rehash`.
+    pub(crate) fn dict_mut(&mut self) -> &mut Dict {
+        &mut self.attrs
+    }
     /// Creates a new instance of `class` with the given initial attributes.
     #[must_use]
     pub fn new(class: HeapId, attrs: Dict) -> Self {
@@ -436,7 +440,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Instance> {
             // CPython's `type` sets `__hash__ = None` whenever `__eq__` is defined.
             Ok(None)
         } else {
-            Ok(Some(identity_hash(self.id())))
+            Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
         }
     }
 

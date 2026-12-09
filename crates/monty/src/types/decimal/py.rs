@@ -27,7 +27,7 @@ use crate::{
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult},
     expressions::CmpOperator,
-    hash::{HashValue, hash_f64, hash_python_long_int, identity_hash},
+    hash::{HashScheme, HashValue, hash_f64, hash_python_long_int, identity_hash},
     heap::{DropWithContext, HeapData, HeapId, HeapObjectRead},
     intern::StaticStrings,
     py_attrs::PyAttrs,
@@ -409,16 +409,19 @@ fn update_flags(vm: &mut VM<'_>, id: HeapId, settings: DecContext) {
 /// float, and anything else by its normalized digits. Integers too long to
 /// materialize cheaply hash by their digits too, which breaks `hash(d) == hash(n)`
 /// only for integers beyond [`HASH_INTEGER_DIGITS`] digits.
-fn hash_decimal(decimal: &Decimal, id: HeapId) -> RunResult<HashValue> {
+fn hash_decimal(decimal: &Decimal, id: HeapId, scheme: HashScheme) -> RunResult<HashValue> {
     match decimal.special() {
         Special::SignalingNan => return Err(ExcType::type_error("Cannot hash a signaling NaN value")),
-        Special::QuietNan => return Ok(identity_hash(id)),
+        Special::QuietNan => return Ok(identity_hash(id, scheme)),
         Special::Infinite => {
-            return Ok(hash_f64(if decimal.sign() {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            }));
+            return Ok(hash_f64(
+                if decimal.sign() {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                },
+                scheme,
+            ));
         }
         Special::Finite => {}
     }
@@ -437,12 +440,12 @@ fn hash_decimal(decimal: &Decimal, id: HeapId) -> RunResult<HashValue> {
     if exp >= 0 && digits + exp <= HASH_INTEGER_DIGITS {
         let magnitude = coeff.to_bigint() * super::pow10(exp.unsigned_abs());
         let value = if decimal.sign() { -magnitude } else { magnitude };
-        return Ok(hash_python_long_int(&value));
+        return Ok(hash_python_long_int(&value, scheme));
     }
     if exp < 0
         && let Some(f) = exact_fraction_float(&coeff, exp)
     {
-        return Ok(hash_f64(if decimal.sign() { -f } else { f }));
+        return Ok(hash_f64(if decimal.sign() { -f } else { f }, scheme));
     }
     let seed = exp.cast_unsigned() ^ (u64::from(decimal.sign()) << 63);
     Ok(HashValue::new(coeff.digest(seed)))
@@ -511,7 +514,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Decimal> {
     }
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        hash_decimal(self.get(vm.heap), self.id()).map(Some)
+        hash_decimal(self.get(vm.heap), self.id(), vm.heap.hash_scheme()).map(Some)
     }
 
     fn py_bool(&self, vm: &mut VM<'h>) -> RunResult<bool> {

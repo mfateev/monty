@@ -9,7 +9,10 @@
 use std::{env, fs, path::PathBuf, thread, time::Duration};
 
 use insta::assert_snapshot;
-use monty::{DUMP_VERSION, Dump, MontyRepl, MontyRun, ReplProgress, Session, SessionRef, dump};
+use monty::{
+    DUMP_VERSION, Dump, DumpRehashedError, MontyRepl, MontyRun, ReplProgress, Session, SessionMut, SessionRef, dump,
+    dump_rehashed,
+};
 use monty_types::{
     CompileOptions, ExecutionClock, MontyObject, MontyType, NameLookupResult, PrintWriter, ResourceTracker,
 };
@@ -353,6 +356,98 @@ fn check_fixture(bytes: &[u8]) {
         checked,
         MontyObject::tuple(vec![MontyObject::int(42), MontyObject::int(13)])
     );
+}
+
+/// Lookups every fixture version supports, by keys of each hashed kind.
+const REHASH_CHECK: &str = "assert d['a'] == 1 and d[3] == 'int key'
+assert 2 in st and 'x' in fs and {fs: 1}[frozenset({'y', 'x'})] == 1
+assert {t: 1}[(1, 'two')] == 1 and {b: 1}[b'\\x00\\x01bytes'] == 1 and {big: 1}[2**100] == 1";
+
+/// Resumes a fixture dumped on `host_call` and checks its tables.
+fn resume_and_check_tables(bytes: &[u8]) {
+    let Session::Suspended(progress) = Dump::load(bytes).unwrap().state else {
+        panic!("fixture was dumped suspended on a host call");
+    };
+    let call = progress.into_function_call().expect("suspended on host_call");
+    let (mut repl, value) = call
+        .resume(MontyObject::int(41), PrintWriter::Disabled)
+        .unwrap()
+        .into_complete()
+        .unwrap();
+    assert_eq!(value, MontyObject::int(42));
+    repl.feed_run(REHASH_CHECK, vec![], PrintWriter::Disabled).unwrap();
+}
+
+/// Every supported older dump rehashes without running Python code, and the
+/// rehashed dump resumes like the original.
+#[test]
+fn older_fixtures_rehash_and_resume() {
+    for version in 14..DUMP_VERSION {
+        let bytes = fs::read(fixture_path_for(version)).expect("the permanent fixture exists");
+        let Session::Suspended(mut progress) = Dump::load(&bytes).unwrap().state else {
+            panic!("fixture was dumped suspended on a host call");
+        };
+        let rehashed = dump_rehashed("fixture.py", None, &[], SessionMut::Suspended(&mut progress))
+            .unwrap_or_else(|err| panic!("v{version} fixture: {err}"));
+        resume_and_check_tables(&rehashed);
+        // The live session was converted too, so a later plain dump matches.
+        assert_eq!(
+            dump("fixture.py", None, &[], SessionRef::Suspended(&progress)).unwrap(),
+            rehashed
+        );
+    }
+}
+
+/// A session started by this build already hashes stably, so rehashing it
+/// changes nothing.
+#[test]
+fn current_sessions_dump_the_same_rehashed() {
+    let mut repl = MontyRepl::new("fixture.py", ResourceTracker::default(), CompileOptions::default());
+    repl.feed_run(FIXTURE_STATE, vec![], PrintWriter::Disabled).unwrap();
+    let plain = dump("fixture.py", None, &[], SessionRef::Idle(&repl)).unwrap();
+    let rehashed = dump_rehashed("fixture.py", None, &[], SessionMut::Idle(&mut repl)).unwrap();
+    assert_eq!(plain, rehashed);
+}
+
+/// A key whose hash runs Python code cannot be rehashed: the session is left
+/// as it was, still usable and dumpable, and rehashes once the key is gone.
+#[test]
+fn rehashing_refuses_keys_hashed_by_python_code() {
+    let bytes = fs::read(fixture_path_for(DUMP_VERSION - 1)).unwrap();
+    let Session::Suspended(progress) = Dump::load(&bytes).unwrap().state else {
+        panic!("fixture was dumped suspended on a host call");
+    };
+    let call = progress.into_function_call().expect("suspended on host_call");
+    let (mut repl, _) = call
+        .resume(MontyObject::int(41), PrintWriter::Disabled)
+        .unwrap()
+        .into_complete()
+        .unwrap();
+    repl.feed_run(
+        "class K:\n    def __hash__(self):\n        return 7\nk = K()\nby_k = {(1, k): 'k'}",
+        vec![],
+        PrintWriter::Disabled,
+    )
+    .unwrap();
+    let Err(DumpRehashedError::Rehash(err)) = dump_rehashed("fixture.py", None, &[], SessionMut::Idle(&mut repl))
+    else {
+        panic!("a key hashed by __hash__ must not rehash");
+    };
+    assert_eq!(err.key_type(), "tuple");
+    repl.feed_run("assert by_k[(1, k)] == 'k'", vec![], PrintWriter::Disabled)
+        .unwrap();
+    let old_hashes = dump("fixture.py", None, &[], SessionRef::Idle(&repl)).unwrap();
+    let Session::Idle(mut reloaded) = Dump::load(&old_hashes).unwrap().state else {
+        panic!("dumped idle");
+    };
+    reloaded
+        .feed_run("assert by_k[(1, k)] == 'k'\ndel by_k", vec![], PrintWriter::Disabled)
+        .unwrap();
+    let rehashed = dump_rehashed("fixture.py", None, &[], SessionMut::Idle(&mut reloaded)).unwrap();
+    let Session::Idle(mut reloaded) = Dump::load(&rehashed).unwrap().state else {
+        panic!("dumped idle");
+    };
+    reloaded.feed_run(REHASH_CHECK, vec![], PrintWriter::Disabled).unwrap();
 }
 
 /// Older fixtures, including the independent upstream v16, retain usable namedtuple names.

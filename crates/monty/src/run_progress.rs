@@ -22,6 +22,7 @@ use crate::{
     intern::Interns,
     object_bridge::MontyObjectExt,
     os_dispatch::{PendingEffect, PostConversionEffect, SleepDestination, release_pending_effect},
+    rehash::{self, RehashError},
     run::Executor,
     value::Value,
 };
@@ -64,6 +65,21 @@ impl RunProgress {
                 Some((&mut heap.heap, &mut executor.tables.interns))
             }
             Self::Complete(_) => None,
+        }
+    }
+
+    /// Switches the execution to stable hashes; see [`crate::dump_rehashed`].
+    pub(crate) fn rehash(&mut self) -> Result<(), RehashError> {
+        match self {
+            Self::FunctionCall(FunctionCall { snapshot, .. })
+            | Self::OsCall(OsCall { snapshot, .. })
+            | Self::NameLookup(NameLookup { snapshot, .. }) => {
+                rehash::rehash(&mut snapshot.heap, &mut snapshot.executor.tables.interns)
+            }
+            Self::ResolveFutures(ResolveFutures { heap, executor, .. }) => {
+                rehash::rehash(heap, &mut executor.tables.interns)
+            }
+            Self::Complete(_) => Ok(()),
         }
     }
 

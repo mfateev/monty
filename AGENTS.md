@@ -336,6 +336,10 @@ Changes to the *meaning* of stored data can also break compatibility: opcodes, `
 (bytecode operands), `CmpOperator` values, the compiler's constant layout, how a key hashes (dict and set entries
 persist their hash, which is why keys without a heap identity hash by name or a persisted id such as a `FunctionId`,
 never by discriminant), or a semantic change to a stored value.
+Python hashes go through `hash::PyHasher` (`DefaultHasher` and `ahash::AHasher` are banned in `clippy.toml`), under
+the heap's recorded `HashScheme`. Heaps from dumps before version 19 keep the `Native` scheme, which reproduces the
+writing target's `DefaultHasher` hashes; `dump_rehashed` converts a session to `Stable` and refuses, changing nothing,
+when a key's hash would run Python code. A heap's hashes are therefore the one legacy form a live heap may carry.
 A `sha1` / `sha2` crate upgrade that changes their `SerializableState` layout also affects compatibility because
 `hashlib`'s SHA-1 and SHA-2 objects persist it verbatim.
 `crates/monty/tests/dump_compat.rs` loads a checked-in fixture written at the current version.

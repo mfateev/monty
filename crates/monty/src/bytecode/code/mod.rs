@@ -55,8 +55,7 @@ pub struct Code {
 }
 
 impl Code {
-    /// Creates an empty code object for tests that only need VM context.
-    #[cfg(test)]
+    /// Creates an empty code object for a VM that runs no module code.
     pub(crate) fn empty() -> Self {
         Self::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
     }

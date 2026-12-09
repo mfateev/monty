@@ -271,8 +271,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, DataclassField> {
         Ok(None)
     }
 
-    fn py_hash(&self, _vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     /// CPython's `Field.__repr__`, attribute for attribute. `type` is annotation

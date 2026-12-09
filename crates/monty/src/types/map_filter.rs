@@ -141,8 +141,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, MapFilter> {
         self.get(vm.heap).py_type().into()
     }
 
-    fn py_hash(&self, _: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        Ok(Some(identity_hash(self.id())))
+    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
+        Ok(Some(identity_hash(self.id(), vm.heap.hash_scheme())))
     }
 
     fn py_is_iterable(&self, _: &VM<'h>) -> bool {
