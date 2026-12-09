@@ -1,1 +1,7 @@
 absolute-paths-max-segments = 2
+
+# Python hashes are persisted in dumps; `DefaultHasher` may change between Rust
+# releases and hashes integers in native width, so use `monty`'s `StableHasher`.
+disallowed-types = [
+    { path = "std::hash::DefaultHasher", reason = "not stable across Rust releases or targets; use `crate::hash::StableHasher` for Python hashes" },
+]

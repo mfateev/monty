@@ -10,7 +10,6 @@
 //! the native code directly; explicit calls (`C.__eq__(a, b)`) go through `py_call`.
 
 use std::{
-    collections::hash_map::DefaultHasher,
     fmt::Write,
     hash::{Hash, Hasher},
     mem,
@@ -21,7 +20,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop, defer_drop_mut,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult, SimpleException},
-    hash::{HashValue, identity_hash},
+    hash::{HashValue, StableHasher, identity_hash},
     heap::{ContainsHeap, DropGuard, DropWithContext, HeapData, HeapId, HeapItem, HeapObjectRead, HeapReadOutput},
     intern::{Interns, StaticStrings, StringId},
     string_builder::StringBuilder,
@@ -737,7 +736,7 @@ pub(crate) fn dataclass_hash(self_id: HeapId, field_names: &[StringId], vm: &mut
     let mut guard = vm.recursion_guard()?;
     let vm = &mut *guard;
     // Same walk as `Tuple::py_hash`, so `hash(Point(1, 2)) == hash((1, 2))`.
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     for name_id in field_names {
         let field_name = vm.interns.get_str(*name_id).to_owned();
         let value = instance_attr(self_id, &field_name, vm)?;

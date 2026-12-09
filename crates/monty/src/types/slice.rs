@@ -4,7 +4,6 @@
 //! Each field is optional (None in Python), where None means "use the default for that field".
 
 use std::{
-    collections::hash_map::DefaultHasher,
     fmt,
     fmt::Write,
     hash::{Hash, Hasher},
@@ -16,7 +15,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult},
-    hash::HashValue,
+    hash::{HashValue, StableHasher},
     heap::{DropGuard, HeapId, HeapItem, HeapObjectRead},
     intern::StaticStrings,
     types::{PyTrait, Tuple, Type, TypeRef, str::PyStr},
@@ -270,7 +269,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Slice> {
     }
 
     fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = StableHasher::new();
         self.get(vm.heap).hash(&mut hasher);
         Ok(Some(HashValue::new(hasher.finish())))
     }

@@ -1,5 +1,4 @@
 use std::{
-    collections::hash_map::DefaultHasher,
     fmt::Write,
     hash::{Hash, Hasher},
     mem,
@@ -18,7 +17,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcTypeExt, ExceptionValue, RunResult},
-    hash::HashValue,
+    hash::{HashValue, StableHasher},
     heap::{HeapId, HeapItem, HeapObjectRead},
     intern::FunctionId,
     types::{LazyHeapSet, LongInt, PyTrait, Type, TypeRef, str::PyStr},
@@ -678,7 +677,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, FunctionDefaults> {
 
 /// Hashes a function identity, the hash both `def` representations report.
 fn hash_func_id(func_id: FunctionId) -> HashValue {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     func_id.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }

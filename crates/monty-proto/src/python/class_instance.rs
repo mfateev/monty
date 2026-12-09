@@ -16,6 +16,11 @@
 //! wrappers built on demand). Never `id()`, which leaks heap addresses to
 //! the worker and is reused by CPython.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "host-side CPython `__hash__` values; never stored in a Monty dump"
+)]
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,

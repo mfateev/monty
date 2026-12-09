@@ -6,7 +6,6 @@
 
 use std::{
     cell::Cell,
-    collections::hash_map::DefaultHasher,
     fmt::Write,
     hash::{Hash, Hasher},
 };
@@ -21,7 +20,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException},
-    hash::HashValue,
+    hash::{HashValue, StableHasher},
     heap::{DropWithContext, Heap, HeapId, HeapItem, HeapObjectRead},
     intern::{Interns, StaticStrings},
     os_dispatch::{build_path_os_call, value_as_path_str},
@@ -605,7 +604,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Path> {
         if let Some(cached) = p.cached_hash.get() {
             return Ok(Some(cached));
         }
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = StableHasher::new();
         p.as_str().hash(&mut hasher);
         let hash = HashValue::new(hasher.finish());
         p.cached_hash.set(Some(hash));

@@ -4,7 +4,6 @@
 //! with configurable start, stop, and step values.
 
 use std::{
-    collections::hash_map::DefaultHasher,
     fmt::Write,
     hash::{Hash, Hasher},
 };
@@ -17,7 +16,7 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult},
-    hash::HashValue,
+    hash::{HashValue, StableHasher},
     heap::{Heap, HeapId, HeapItem, HeapObjectRead},
     intern::StaticStrings,
     py_attrs::PyAttrs,
@@ -295,7 +294,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Range> {
         // and `range(0, 2, 2)`.
         let r = self.get(vm.heap);
         let len = r.len();
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = StableHasher::new();
         len.hash(&mut hasher);
         if len > 0 {
             r.start.hash(&mut hasher);

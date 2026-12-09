@@ -2,6 +2,11 @@
 //! hands out. Sandbox output never materialises the host's own `open`,
 //! `exec` or `io.TextIOWrapper`: a name crosses, wrapped in a proxy.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "host-side CPython `__hash__` values; never stored in a Monty dump"
+)]
+
 use std::{
     fmt,
     hash::{DefaultHasher, Hash, Hasher},

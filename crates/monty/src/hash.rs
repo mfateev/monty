@@ -20,9 +20,11 @@
 //!   would silently miss.
 //! * [`RESERVED_STRING_HASHES`] — lazily computed hashes for the reserved ASCII
 //!   single-character strings and the empty string.
+//! * [`StableHasher`] — the hasher behind every Python hash that is not an
+//!   integer's own value. Dict and set entries persist their hash in dumps, so
+//!   it must not change with the Rust toolchain or the target platform.
 
 use std::{
-    collections::hash_map::DefaultHasher,
     fmt,
     hash::{Hash, Hasher},
     num::NonZero,
@@ -31,6 +33,7 @@ use std::{
 
 use num_bigint::BigInt;
 use num_traits::{FromPrimitive, ToPrimitive};
+use siphasher::sip::SipHasher13;
 
 use crate::heap::HeapId;
 
@@ -137,14 +140,88 @@ pub(crate) fn hash_f64(f: f64) -> HashValue {
     }
 }
 
-/// Hashes any `Hash` value with a fresh [`DefaultHasher`].
+/// The hasher for every Python hash that is not an integer's own value.
+///
+/// Dict and set entries keep their hash in dumps, and a loaded table is
+/// reindexed from those stored hashes, so a hash computed after loading must
+/// equal the one computed before dumping. `std`'s `DefaultHasher` does not
+/// promise that: its algorithm may change between Rust releases, and it hashes
+/// `usize` (heap IDs, slice length prefixes) and other integers in native width
+/// and byte order, so wasm32 and 64-bit builds disagree.
+///
+/// This is SipHash-1-3 with zero keys, the algorithm `DefaultHasher::new()`
+/// uses today, fed every integer as little-endian bytes with `usize`/`isize`
+/// widened to 64 bits. On 64-bit little-endian targets that is the byte
+/// stream `DefaultHasher` sees, so hashes in existing dumps from those
+/// targets stay valid. The pinned values in this module's tests guard it.
+#[derive(Debug, Clone)]
+pub(crate) struct StableHasher(SipHasher13);
+
+impl StableHasher {
+    /// A hasher in the fixed initial state.
+    #[inline]
+    pub fn new() -> Self {
+        Self(SipHasher13::new_with_keys(0, 0))
+    }
+}
+
+impl Hasher for StableHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0.finish()
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.write(&[i]);
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.write(&i.to_le_bytes());
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.write(&i.to_le_bytes());
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.write(&i.to_le_bytes());
+    }
+
+    #[inline]
+    fn write_u128(&mut self, i: u128) {
+        self.write(&i.to_le_bytes());
+    }
+
+    /// Widened so 32-bit targets hash heap IDs and length prefixes like 64-bit ones.
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(i as u64);
+    }
+
+    /// Sign-extended for the same reason as [`write_usize`](Self::write_usize).
+    #[inline]
+    fn write_isize(&mut self, i: isize) {
+        self.write_u64((i as i64).cast_unsigned());
+    }
+}
+
+/// Hashes any `Hash` value with a fresh [`StableHasher`].
 ///
 /// Keeps the hasher boilerplate in one place for the cold `Value::py_hash` arms
 /// (functions, named builtins, heap identities), so the hot arms (int/str/ref)
 /// never pay for constructing a hasher they don't use.
 #[inline]
 pub(crate) fn hash_one(value: impl Hash) -> HashValue {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     value.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }
@@ -153,7 +230,7 @@ pub(crate) fn hash_one(value: impl Hash) -> HashValue {
 ///
 /// The canonical hash for objects that compare by identity — user classes,
 /// instances, bound methods, and cells (CPython's default for objects without
-/// a user `__hash__`). Keeps the `DefaultHasher` boilerplate in one place.
+/// a user `__hash__`). Keeps the hasher boilerplate in one place.
 #[inline]
 pub(crate) fn identity_hash(id: HeapId) -> HashValue {
     hash_one(id)
@@ -174,7 +251,7 @@ pub(crate) fn hash_named(kind: &'static str, name: &str) -> HashValue {
 /// for dict-key consistency.
 #[inline]
 pub(crate) fn hash_python_str(s: &str) -> HashValue {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     s.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }
@@ -185,7 +262,7 @@ pub(crate) fn hash_python_str(s: &str) -> HashValue {
 /// and the interned bytes table.
 #[inline]
 pub(crate) fn hash_python_bytes(b: &[u8]) -> HashValue {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     b.hash(&mut hasher);
     HashValue::new(hasher.finish())
 }
@@ -194,7 +271,7 @@ pub(crate) fn hash_python_bytes(b: &[u8]) -> HashValue {
 ///
 /// For values that fit in `i64`, returns `i.cast_unsigned()` so that
 /// `hash(LongInt(5)) == hash(Value::Int(5))`. For larger values, falls back
-/// to hashing `(sign, little-endian bytes)` via [`DefaultHasher`].
+/// to hashing `(sign, little-endian bytes)` via [`StableHasher`].
 ///
 /// Used by heap `LongInt::py_hash` and by `Interns::long_int_hash` so that
 /// interned and heap-allocated long ints with equal value hash identically.
@@ -203,7 +280,7 @@ pub(crate) fn hash_python_long_int(bi: &BigInt) -> HashValue {
     if let Some(i) = bi.to_i64() {
         HashValue::new(i.cast_unsigned())
     } else {
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = StableHasher::new();
         let (sign, bytes) = bi.to_bytes_le();
         sign.hash(&mut hasher);
         bytes.hash(&mut hasher);
@@ -386,3 +463,48 @@ impl<const N: usize> LazyHashTable<N> {
 /// Per-slot lazy hashes for ASCII IDs 0–127 and the empty-string ID 128.
 /// Each slot hashes the matching entry of [`crate::intern::RESERVED_STRS`].
 pub(crate) static RESERVED_STRING_HASHES: LazyHashTable<129> = LazyHashTable::new();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dict and set entries persist these hashes in dumps, so any change here
+    /// breaks lookups in every existing dump. They equal what `DefaultHasher`
+    /// produced on 64-bit little-endian targets when [`StableHasher`] replaced it.
+    #[test]
+    fn hashes_are_pinned() {
+        let big = BigInt::from(u64::MAX) * 3;
+        let cases = [
+            ("str ''", hash_python_str(""), 0x3040_6ea5_23c5_3def),
+            ("str 'abc'", hash_python_str("abc"), 0xef09_e0f4_895a_251d),
+            ("str 'héllo'", hash_python_str("héllo"), 0xe736_16f2_6c73_b87f),
+            ("bytes b'abc'", hash_python_bytes(b"abc"), 0x4aa3_e4b3_4416_e6c9),
+            ("int 3 * u64::MAX", hash_python_long_int(&big), 0x610d_e7e5_6997_874f),
+            (
+                "identity HeapId(7)",
+                identity_hash(HeapId::from_index(7)),
+                0x6634_b0bd_a4fe_8a7b,
+            ),
+            ("named type int", hash_named("type", "int"), 0xa24c_8d1b_9a2a_4243),
+            (
+                "hash tuple (1, 2)",
+                hash_one((HashValue::new(1), HashValue::new(2))),
+                0xfb05_8313_e620_1d48,
+            ),
+            ("i64 -5", hash_one(-5_i64), 0x4ca5_fd6a_a5c0_0243),
+            ("u32 9", hash_one(9_u32), 0xe9ee_bb75_691e_b57f),
+            ("bool true", hash_one(true), 0x44bc_103b_1f85_40ed),
+        ];
+        for (name, hash, expected) in cases {
+            assert_eq!(hash.raw(), expected, "{name}");
+        }
+    }
+
+    /// Heap IDs and slice length prefixes are `usize`; 32-bit targets such as
+    /// wasm32 must hash them like 64-bit ones.
+    #[test]
+    fn pointer_sized_integers_hash_as_64_bit() {
+        assert_eq!(hash_one(7_usize), hash_one(7_u64));
+        assert_eq!(hash_one(-7_isize), hash_one(-7_i64));
+    }
+}

@@ -2,7 +2,6 @@ use std::{
     borrow::Cow,
     cell::Cell,
     cmp::Ordering,
-    collections::hash_map::DefaultHasher,
     fmt::Write,
     hash::{Hash, Hasher},
     iter::once,
@@ -36,7 +35,7 @@ use crate::{
     defer_drop, defer_drop_mut,
     dump_upgrade::names::StoredNames,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult},
-    hash::{HashValue, identity_hash},
+    hash::{HashValue, StableHasher, identity_hash},
     heap::{
         DropGuard, DropWithContext, Heap, HeapData, HeapId, HeapItem, HeapObjectRead, HeapRead, HeapReadOutput,
         HeapReader,
@@ -282,7 +281,7 @@ impl<'h> HeapRead<'h, NamedTuple> {
         if let Some(cached) = self.get(vm.heap).cached_hash.get() {
             return Ok(Ok(cached));
         }
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = StableHasher::new();
         let iter = self.iter(vm)?;
         defer_drop_mut!(iter, vm);
         while let Some(item) = iter.next(vm)? {
