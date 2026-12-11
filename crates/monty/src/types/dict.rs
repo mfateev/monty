@@ -722,6 +722,10 @@ impl<'h> HeapReadMut<'h, Dict> {
 
             // Decrement refcount for the new key (the stored key is kept)
             key.drop_with(vm);
+            #[cfg(feature = "debug-trace")]
+            if let Some(id) = self.trace_id() {
+                vm.trace_object_change(id, "dict.set");
+            }
             // Transfer ownership of the old value to caller (no clone needed)
             Ok(Some(old_value))
         } else {
@@ -733,6 +737,10 @@ impl<'h> HeapReadMut<'h, Dict> {
                 return Err(err.into());
             }
             self.get_mut(vm.heap).table.push(entry);
+            #[cfg(feature = "debug-trace")]
+            if let Some(id) = self.trace_id() {
+                vm.trace_object_change(id, "dict.set");
+            }
             Ok(None)
         }
     }
@@ -750,6 +758,10 @@ impl<'h> HeapReadMut<'h, Dict> {
 
         if let Some(slot) = found {
             let entry = self.get_mut(vm.heap).table.remove(slot);
+            #[cfg(feature = "debug-trace")]
+            if let Some(id) = self.trace_id() {
+                vm.trace_object_change(id, "dict.pop");
+            }
             Ok(Some((entry.key, entry.value)))
         } else {
             Ok(None)
@@ -2184,6 +2196,8 @@ impl<'heap> PyAttrs<'heap> for PyDictImpl {
         args.check_zero_args("dict.clear", vm.heap)?;
         // Keep contains_refs set for conservative GC.
         this.get_mut(vm.heap).table.take_entries().drop_with(vm.heap);
+        #[cfg(feature = "debug-trace")]
+        vm.trace_object_change(this.id(), "dict.clear");
         Ok(Value::None)
     }
 
@@ -2220,6 +2234,8 @@ impl<'heap> PyAttrs<'heap> for PyDictImpl {
                 value: default,
                 hash,
             });
+            #[cfg(feature = "debug-trace")]
+            vm.trace_object_change(this.id(), "dict.setdefault");
             Ok(result)
         }
     }
@@ -2227,14 +2243,15 @@ impl<'heap> PyAttrs<'heap> for PyDictImpl {
     #[pymethod(Popitem)]
     fn popitem<'h>(this: &mut HeapObjectRead<'h, Dict>, args: ArgValues, vm: &mut VM<'h>) -> RunResult<Value> {
         args.check_zero_args("dict.popitem", vm.heap)?;
-        let this = this.get_mut(vm.heap);
-        if this.is_empty() {
+        if this.get(vm.heap).is_empty() {
             return Err(ExcType::key_error_popitem_empty_dict());
         }
 
         // Remove the last entry (LIFO order). Nothing shifts, so only its bucket
         // goes — no O(n) reindex.
-        let entry = this.table.pop_last().expect("dict is not empty");
+        let entry = this.get_mut(vm.heap).table.pop_last().expect("dict is not empty");
+        #[cfg(feature = "debug-trace")]
+        vm.trace_object_change(this.id(), "dict.popitem");
 
         // Create tuple (key, value)
         Ok(Tuple::two([entry.key, entry.value], vm.heap))

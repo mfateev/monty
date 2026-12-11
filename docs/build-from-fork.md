@@ -61,3 +61,16 @@ The wheels are platform specific; build them for each platform and Python versio
 
 For the standalone CLI binary, run `cargo build --release -p monty-runtime --bin monty` and use
 `target/release/monty` (or `monty.exe` on Windows).
+
+## Build a trace worker
+
+State-change tracing needs a separate worker built from the same checkout as `pydantic-monty-debug`:
+
+```bash
+cargo build --release -p monty-runtime --features debug-trace --bin monty
+```
+
+Pass the resulting `target/release/monty` as `binary_path` when constructing `DebugSession(..., trace=TraceOptions())`.
+Keep the ordinary runtime wheel build above for `MontySession` and the production subprocess path. The `debug-trace`
+feature adds VM observation hooks and an allocation identity hook only to the feature-enabled binary; it does not
+change the normal runtime build's per-object memory layout, production wire protocol, or persisted snapshot format.

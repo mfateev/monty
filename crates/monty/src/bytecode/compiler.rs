@@ -145,6 +145,71 @@ fn target_position(target: &UnpackTarget) -> CodeRange {
     }
 }
 
+#[cfg(feature = "debug-trace")]
+fn trace_span(a: CodeRange, b: CodeRange) -> CodeRange {
+    if a.filename != b.filename {
+        return a;
+    }
+    CodeRange {
+        filename: a.filename,
+        start_byte: a.start_byte.min(b.start_byte),
+        end_byte: a.end_byte.max(b.end_byte),
+    }
+}
+
+#[cfg(feature = "debug-trace")]
+fn trace_node_span(node: &PreparedNode) -> Option<CodeRange> {
+    Some(match node {
+        Node::Expr(expr) | Node::Return(Some(expr)) => expr.position,
+        Node::Assign { target, object }
+        | Node::OpAssign {
+            target, value: object, ..
+        } => trace_span(target.position, object.position),
+        Node::UnpackAssign {
+            targets_position,
+            object,
+            ..
+        } => trace_span(*targets_position, object.position),
+        Node::SubscriptAssign {
+            target_position, value, ..
+        }
+        | Node::SubscriptOpAssign {
+            target_position, value, ..
+        }
+        | Node::AttrAssign {
+            target_position, value, ..
+        }
+        | Node::AttrOpAssign {
+            target_position, value, ..
+        } => trace_span(*target_position, value.position),
+        Node::ChainAssign { object, .. } => object.position,
+        Node::For { target, iter, .. } => trace_span(target_position(target), iter.position),
+        Node::While { test, .. } | Node::If { test, .. } | Node::Assert { test, .. } => test.position,
+        Node::Delete(targets) => {
+            let first = targets.first()?;
+            targets.iter().skip(1).fold(target_position(first), |span, target| {
+                trace_span(span, target_position(target))
+            })
+        }
+        Node::Raise { exc: Some(expr), .. } => expr.position,
+        Node::FunctionDef { def, .. } => def.name.position,
+        Node::ClassDef { position, .. }
+        | Node::Match { position, .. }
+        | Node::With { position, .. }
+        | Node::ImportFrom { position, .. }
+        | Node::ImportStar { position, .. }
+        | Node::Break { position }
+        | Node::Continue { position } => *position,
+        Node::Pass
+        | Node::Return(None)
+        | Node::Raise { exc: None, .. }
+        | Node::Import { .. }
+        | Node::Global { .. }
+        | Node::Nonlocal { .. }
+        | Node::Try(_) => return None,
+    })
+}
+
 /// Whether an expression can resume a pushed/suspended call at its end offset.
 fn return_expr_needs_padding(expr: &ExprLoc) -> bool {
     match &expr.expr {
@@ -689,6 +754,11 @@ impl<'a, 'i> Compiler<'a, 'i> {
 
     /// Compiles a single statement.
     fn compile_stmt(&mut self, node: &'a PreparedNode) -> Result<(), CompileError> {
+        #[cfg(feature = "debug-trace")]
+        let trace_statement = self.code.begin_trace_statement(
+            matches!(node, Node::For { .. } | Node::While { .. }),
+            trace_node_span(node),
+        );
         // Node is an alias, use qualified path for matching
         match node {
             Node::Expr(expr) => {
@@ -872,6 +942,8 @@ impl<'a, 'i> Compiler<'a, 'i> {
             // These are handled during the prepare phase and produce no bytecode
             Node::Pass | Node::Global { .. } | Node::Nonlocal { .. } => {}
         }
+        #[cfg(feature = "debug-trace")]
+        self.code.end_trace_statement(trace_statement);
         Ok(())
     }
 
@@ -2970,6 +3042,8 @@ impl<'a, 'i> Compiler<'a, 'i> {
 
         // Unwind through the loop itself: the ForLoop arm pops the iterator.
         let popped = self.emit_unwind(self.fblocks.len() - loop_idx, false)?;
+        #[cfg(feature = "debug-trace")]
+        self.code.set_location(position, None);
         let jump = self.code.emit_jump(Opcode::Jump)?;
         self.restore_fblocks(popped);
 
@@ -2998,6 +3072,8 @@ impl<'a, 'i> Compiler<'a, 'i> {
             _ => unreachable!("innermost_loop_idx returned a non-loop block"),
         };
         let popped = self.emit_unwind(self.fblocks.len() - loop_idx - 1, false)?;
+        #[cfg(feature = "debug-trace")]
+        self.code.set_location(position, None);
         self.code.emit_jump_to(Opcode::Jump, loop_start)?;
         self.restore_fblocks(popped);
         Ok(())

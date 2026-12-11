@@ -785,6 +785,10 @@ impl<'h> HeapReadMut<'h, Set> {
     /// Returns `Err(KeyError)` if the element is not present.
     pub fn remove(&self, value: &Value, vm: &mut VM<'h>) -> RunResult<()> {
         if self.storage_mut().remove(value, vm)? {
+            #[cfg(feature = "debug-trace")]
+            if let Some(id) = self.trace_id() {
+                vm.trace_object_change(id, "set.remove");
+            }
             Ok(())
         } else {
             Err(ExcType::key_error(value, vm))
@@ -795,19 +799,37 @@ impl<'h> HeapReadMut<'h, Set> {
     ///
     /// Does not raise an error if the element is not found.
     pub fn discard(&self, value: &Value, vm: &mut VM<'h>) -> RunResult<()> {
-        self.storage_mut().discard(value, vm)
+        #[cfg(feature = "debug-trace")]
+        let before = self.get(vm.heap).0.len();
+        self.storage_mut().discard(value, vm)?;
+        #[cfg(feature = "debug-trace")]
+        if self.get(vm.heap).0.len() != before
+            && let Some(id) = self.trace_id()
+        {
+            vm.trace_object_change(id, "set.discard");
+        }
+        Ok(())
     }
 
     /// Removes and returns an arbitrary element from the set.
     ///
     /// Returns `Err(KeyError)` if the set is empty.
     pub fn pop(&self, vm: &mut VM<'h>) -> RunResult<Value> {
-        self.storage_mut().pop(vm)
+        let removed = self.storage_mut().pop(vm)?;
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = self.trace_id() {
+            vm.trace_object_change(id, "set.pop");
+        }
+        Ok(removed)
     }
 
     /// Removes all elements from the set.
     pub fn clear(&self, vm: &mut VM<'h>) {
         self.storage_mut().clear(vm);
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = self.trace_id() {
+            vm.trace_object_change(id, "set.clear");
+        }
     }
 
     /// Borrows the inline storage for reader-gated mutation.
@@ -955,6 +977,8 @@ impl<'h> HeapObjectRead<'h, Set> {
             let result = self.storage().intersection(storage, vm)?;
             let old = mem::replace(&mut self.get_mut(vm.heap).0, result);
             old.drop_with(vm);
+            #[cfg(feature = "debug-trace")]
+            vm.trace_object_change(self.id(), "set.intersection_update");
         } else {
             // These operators mutate incrementally, retaining earlier updates if a comparison raises.
             let iter = storage.iter(vm)?;
@@ -962,6 +986,10 @@ impl<'h> HeapObjectRead<'h, Set> {
             while let Some((value, hash)) = iter.next_entry(vm)? {
                 let removed =
                     !matches!(op, SetAlgebra::Union) && self.storage_mut().remove_with_hash(value, hash, vm)?;
+                #[cfg(feature = "debug-trace")]
+                if removed {
+                    vm.trace_object_change(self.id(), "set.algebra_remove");
+                }
                 if matches!(op, SetAlgebra::Union) || matches!(op, SetAlgebra::SymmetricDifference) && !removed {
                     self.add_with_hash(value.clone_with_heap(vm.heap), hash, vm)?;
                 }
@@ -1010,7 +1038,13 @@ impl<'h> HeapObjectRead<'h, Set> {
         let mut iter = iter.read(vm);
         while let Some(item) = iter.py_next(vm)? {
             defer_drop!(item, vm);
+            #[cfg(feature = "debug-trace")]
+            let before = self.get(vm.heap).0.len();
             self.storage_mut().discard(item, vm)?;
+            #[cfg(feature = "debug-trace")]
+            if self.get(vm.heap).0.len() != before {
+                vm.trace_object_change(self.id(), "set.difference_update");
+            }
         }
         Ok(())
     }
@@ -1068,6 +1102,10 @@ impl<'h> HeapReadMut<'h, Set> {
             return Err(err.into());
         }
         self.get_mut(vm.heap).0.table.push(SetEntry { value, hash });
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = self.trace_id() {
+            vm.trace_object_change(id, "set.add");
+        }
         Ok(true)
     }
 

@@ -488,6 +488,8 @@ impl VM<'_> {
         // Search for handler in current and outer frames
         loop {
             let (exc_value, this) = exc_guard.as_parts();
+            #[cfg(feature = "debug-trace")]
+            this.trace_raised_statement();
             let frame = this.current_frame();
             let code = frame.code;
             let ip = u32::try_from(this.instruction_ip).unwrap_or(u32::MAX);
@@ -501,6 +503,8 @@ impl VM<'_> {
                     frame.stack_base() + frame.locals_count as usize + entry.stack_depth() as usize;
                 let target_exc_stack_depth = frame.exception_stack_base() + entry.exception_stack_count() as usize;
                 let kind = entry.kind();
+                #[cfg(feature = "debug-trace")]
+                this.trace_branch("exception", None, None, handler_offset);
 
                 // Unwind stack to target depth (drop excess values)
                 for value in this.stack.drain(target_stack_depth..).rev() {
@@ -570,6 +574,8 @@ impl VM<'_> {
 
             // No handler in this frame - pop frame and try outer
             if this.suspended_frames.is_empty() {
+                #[cfg(feature = "debug-trace")]
+                this.trace_exception_exit(&error);
                 // No more frames - exception is unhandled
                 let is_spawned = this.is_spawned_task();
 
@@ -596,6 +602,8 @@ impl VM<'_> {
 
             // A raising module body must not stay cached; checked before the pop.
             let is_initializer = this.current_frame().is_initializer;
+            #[cfg(feature = "debug-trace")]
+            this.trace_exception_exit(&error);
             // Synchronous evaluation stops unwinding here, but its caller still
             // belongs in the traceback when the error crosses that boundary.
             let should_return = this.pop_frame();
@@ -632,6 +640,8 @@ impl VM<'_> {
     fn unwind_for_traceback(&mut self, mut error: RunError) -> RunError {
         // Pop frames and add caller frame info to the traceback
         while !self.suspended_frames.is_empty() {
+            #[cfg(feature = "debug-trace")]
+            self.trace_exception_exit(&error);
             // Get the caller's call-site offset before popping frame
             let call_offset = self.current_frame().call_offset;
 
@@ -657,6 +667,8 @@ impl VM<'_> {
                 break;
             }
         }
+        #[cfg(feature = "debug-trace")]
+        self.trace_exception_exit(&error);
         error
     }
 

@@ -52,6 +52,24 @@ pub struct Code {
     /// definitions store PEP 563 strings, and `exec()` here inherits the flag.
     #[serde(rename = "U", default, skip_serializing_if = "Not::not")]
     future_annotations: bool,
+
+    /// Debug-build statement spans, kept out of persisted VM data.
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    trace_statements: Vec<TraceStatement>,
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    trace_innermost: Vec<u32>,
+}
+
+#[cfg(feature = "debug-trace")]
+#[derive(Debug, Clone)]
+pub(crate) struct TraceStatement {
+    pub start: u32,
+    pub end: u32,
+    pub range: CodeRange,
+    pub parent: Option<usize>,
+    pub is_loop: bool,
 }
 
 impl Code {
@@ -79,7 +97,77 @@ impl Code {
             exception_table,
             local_names,
             future_annotations: false,
+            #[cfg(feature = "debug-trace")]
+            trace_statements: Vec::new(),
+            #[cfg(feature = "debug-trace")]
+            trace_innermost: Vec::new(),
         }
+    }
+
+    #[cfg(feature = "debug-trace")]
+    #[must_use]
+    pub(crate) fn with_trace_statements(mut self, statements: Vec<TraceStatement>) -> Self {
+        self.trace_statements = statements;
+        for statement in &mut self.trace_statements {
+            let mut range = (statement.range.end_byte > statement.range.start_byte).then_some(statement.range);
+            let first = self
+                .location_table
+                .partition_point(|entry| entry.bytecode_offset < statement.start);
+            for entry in self.location_table[first..]
+                .iter()
+                .take_while(|entry| entry.bytecode_offset < statement.end)
+            {
+                let next = entry.range();
+                range = Some(match range {
+                    Some(mut range) if range.filename == next.filename => {
+                        range.start_byte = range.start_byte.min(next.start_byte);
+                        range.end_byte = range.end_byte.max(next.end_byte);
+                        range
+                    }
+                    Some(range) => range,
+                    None => next,
+                });
+            }
+            statement.range = range.unwrap_or_default();
+        }
+        self.trace_innermost = vec![u32::MAX; self.bytecode.len()];
+        for (index, statement) in self.trace_statements.iter().enumerate() {
+            let Some(slice) = self
+                .trace_innermost
+                .get_mut(statement.start as usize..statement.end as usize)
+            else {
+                continue;
+            };
+            slice.fill(u32::try_from(index).expect("statement count fits bytecode offset"));
+        }
+        self
+    }
+
+    #[cfg(feature = "debug-trace")]
+    pub(crate) fn trace_statement(&self, index: usize) -> &TraceStatement {
+        &self.trace_statements[index]
+    }
+
+    /// The nested statements whose bytecode contains this instruction.
+    #[cfg(feature = "debug-trace")]
+    pub(crate) fn trace_statement_path(&self, offset: usize) -> Vec<usize> {
+        let Some(&innermost) = self.trace_innermost.get(offset) else {
+            return Vec::new();
+        };
+        if innermost == u32::MAX {
+            return Vec::new();
+        }
+        let mut index = innermost as usize;
+        let mut path = Vec::new();
+        loop {
+            path.push(index);
+            match self.trace_statements[index].parent {
+                Some(parent) => index = parent,
+                None => break,
+            }
+        }
+        path.reverse();
+        path
     }
 
     /// Marks the code as compiled under `from __future__ import annotations`.
@@ -143,6 +231,10 @@ impl Code {
                 f(focus);
             }
         }
+        #[cfg(feature = "debug-trace")]
+        for statement in &mut self.trace_statements {
+            f(&mut statement.range);
+        }
     }
 
     /// Finds an exception handler for the given bytecode offset.
@@ -164,6 +256,10 @@ impl Clone for Code {
             exception_table: self.exception_table.clone(),
             local_names: self.local_names.clone(),
             future_annotations: self.future_annotations,
+            #[cfg(feature = "debug-trace")]
+            trace_statements: self.trace_statements.clone(),
+            #[cfg(feature = "debug-trace")]
+            trace_innermost: self.trace_innermost.clone(),
         }
     }
 }

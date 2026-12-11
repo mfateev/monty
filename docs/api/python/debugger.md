@@ -8,7 +8,7 @@ See [debugging](../../debugging.md) for the execution model and limits.
 
 ## `DebugSession`
 
-`DebugSession(source: str, *, script_name: str = 'main.py', inputs: dict[str, Any] | None = None, max_duration_secs: float = 30.0, max_resumes: int = 1000, max_memory: int | None = None, binary_path: str | None = None, request_timeout_secs: float = 60.0)` compiles one script in a worker without running it.
+`DebugSession(source: str, *, script_name: str = 'main.py', inputs: dict[str, Any] | None = None, max_duration_secs: float = 30.0, max_resumes: int = 1000, max_memory: int | None = None, binary_path: str | None = None, request_timeout_secs: float = 60.0, trace: TraceOptions | None = None)` compiles one script in a worker without running it.
 `inputs` supplies named Python values and callables.
 The duration counts interpreter execution across the run, excluding time suspended in Python; it must be positive and
 no greater than 1,000,000,000 seconds.
@@ -16,6 +16,7 @@ no greater than 1,000,000,000 seconds.
 `max_memory` is an optional worker allocator limit in bytes. A hard breach ends the worker and loses the session.
 `request_timeout_secs` is a per-request wall-clock backstop that kills an unresponsive worker.
 `binary_path` selects the matching forked `monty` worker; otherwise the regular client's resolver is used.
+`trace` enables state-change collection and requires a worker built with `--features debug-trace` from the same checkout.
 
 | Method                                                  | Result                                                                                                      |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -27,6 +28,8 @@ no greater than 1,000,000,000 seconds.
 | `resume_error(error: BaseException) -> DebugEvent`      | Raise a host exception at a function, name, or OS suspension.                                               |
 | `resume_pending() -> DebugEvent`                        | Turn a function call into a pending future.                                                                 |
 | `resume_futures(results: dict[int, Any]) -> DebugEvent` | Settle the listed call IDs; exception values become sandbox errors.                                         |
+| `read_trace(*, after_seq: int = 0, max_bytes: int = 1_048_576) -> TracePage` | Read a bounded page without advancing the VM. Requires trace mode. |
+| `ack_trace(through_seq: int) -> None` | Release persisted events through a returned sequence number. Requires trace mode. |
 
 Every method that continues execution returns the next event; an unhandled sandbox exception produces an `error`
 event.
@@ -71,3 +74,47 @@ An error without a source traceback has `frames=[]` and `location=None`.
 `resume_futures` accepts results for the pending IDs in `pending_call_ids`.
 For an unhandled `os_call`, `resume_undefined()` preserves the sandbox's usual behavior, such as denying file access
 when no filesystem is mounted.
+
+## Trace options and pages
+
+`TraceOptions(*, statements=True, changes=True, branches=True, max_events=100_000, max_bytes=32_000_000, max_value_bytes=65_536, max_event_bytes=524_288)` is frozen. The three booleans select statement, change, and branch observations. Frame, host, lookup, and output events are always recorded in trace mode. `max_bytes` is the total retained trace budget. The largest encoded event is 512 KiB, including its one-event response envelope. A read page defaults to 1 MiB and has an 8 MiB ceiling.
+
+`read_trace` returns a detached dictionary with `events`, `last_seq`, and `has_more`. Each event has an increasing `seq`
+and a `kind`. A successful nonempty page is pinned in the worker until acknowledged. Reading it again with the same
+`after_seq` and `max_bytes` returns the same event values; changing its size raises `ValueError` with
+`PageSizeMismatch`. A page too small for one event raises `ValueError` with `PageTooSmall` and the required byte count.
+It does not pin or acknowledge an event. `ack_trace` accepts a partial acknowledgement; acknowledging a sequence twice
+has no additional effect. Acknowledging beyond the last returned event raises an error. Reads and acknowledgements do
+not resume code, count against `max_resumes`, or consume interpreter execution time. Trace events remain readable after
+the terminal debugger event.
+
+Persist events before acknowledging them. Keep `last_seq` as the next `after_seq`, and drain pages while `has_more` is
+true. After a host suspension, reads on the idle session produce no new events. The next `resume*()` appends to the
+same sequence. A worker crash, timeout, or hard memory-limit exit can lose unacknowledged events.
+
+| Trace `kind` | Main fields |
+| --- | --- |
+| `frame_enter`, `frame_exit` | `function_name`, detached `arguments`; `result` or `error` on exit |
+| `statement_before`, `statement_after` | Source `position`; `exit_kind` on exit (`normal`, `return`, `break`, `continue`, `raised`) |
+| `binding_change` | `scope`, `name`, `before`, `after` |
+| `object_change` | `object_id`, `operation`, detached `after` snapshot |
+| `branch` | `reason`, `outcome` when Boolean, optional tested `value`, `target_offset`, optional `target_position` |
+| `host_call_start`, `host_call_settle` | `call_id`, `function_name`, `call_type`, detached `wire_args` at start; `outcome` at settlement |
+| `name_lookup_start`, `name_lookup_settle` | `suspension_id`, `name`, `object_id` at start; `outcome` at settlement |
+| `output_chunk` | `stream` (`stdout` or `stderr`), `text` |
+| `trace_gap`, `trace_truncated`, `trace_error` | `reason`; truncation/error also give `last_complete_seq` |
+
+VM events also carry `task_id`, `frame_id`, and `position` with UTF-8 byte offsets. Frame IDs identify calls, including
+recursive calls; task IDs distinguish concurrent coroutines. `host_call_settle` correlates a `resume()` result or a
+`resume_futures()` result with its call ID. `resume_pending()` does not settle a call. A trace is partial after
+`trace_gap`, `trace_truncated`, or `trace_error` for the affected values or subsequent events.
+
+Detached values use tagged JSON forms: `missing`, `scalar` with an explicit type, `object` with an opaque session-local
+`object_id`, `ref` to an already named object, or `unavailable` with a reason. Bytes use hex and non-finite floats use
+`nan`, `inf`, or `-inf`. The worker does not call sandbox `__repr__`, getters, or descriptors while copying a value.
+Host-backed objects remain unavailable. `wire_args` and `wire_value` carry the debugger protocol's detached Monty
+graph for host suspensions and settlements; their node IDs are local to that export and are not trace object IDs.
+The corresponding tagged `outcome.value` is present for scalar host results. A large value may be replaced with
+`unavailable(reason="value_limit")`; an event field may be replaced with `unavailable(reason="event_limit")`.
+
+See [state-change trace](../../debugging.md#state-change-trace) for the covered mutators and build command.

@@ -199,6 +199,29 @@ impl<C: ContainsHeap> DropWithContext<C> for CallResult {
 }
 
 impl<'h> VM<'h> {
+    /// Mark native objects that may mutate during a method call, including a
+    /// method saved and called later. The gap precedes the call so a partial
+    /// mutation followed by an exception is still visible as unknown state.
+    #[cfg(feature = "debug-trace")]
+    fn trace_opaque_method_effect(&self, obj: &Value) {
+        let Value::Ref(id) = obj else { return };
+        match self.heap.get(*id) {
+            HeapData::Deque(_)
+            | HeapData::OpenFile(_)
+            | HeapData::StringIo(_)
+            | HeapData::BytesIo(_)
+            | HeapData::Random(_)
+            | HeapData::HashObject(_)
+            | HeapData::LruCache(_)
+            | HeapData::Csv(_)
+            | HeapData::DirScan(_) => self.trace_gap("native_mutable_method_effect", Some(*id)),
+            HeapData::HostClass(_) | HeapData::HostClassType(_) => {
+                self.trace_gap("host_backed_method_effect", Some(*id));
+            }
+            _ => {}
+        }
+    }
+
     // ========================================================================
     // Call Opcode Executors
     // ========================================================================
@@ -426,6 +449,9 @@ impl<'h> VM<'h> {
         let this = self;
         let attr = PyStr::Interned(name_id);
 
+        #[cfg(feature = "debug-trace")]
+        this.trace_opaque_method_effect(&obj);
+
         // Centralised dunder dispatch — see `dispatch_dunder`. Wrap `args`
         // in an `Option` so the helper can `take()` it only when it
         // actually matches a dunder; on the fall-through path the
@@ -557,7 +583,13 @@ impl<'h> VM<'h> {
     pub(crate) fn call_function(&mut self, callable: &Value, args: ArgValues) -> Result<CallResult, RunError> {
         match callable {
             Value::Builtin(builtin) => builtin.call(self, args),
-            Value::NativeMethod(method) => method.call_unbound(args, self),
+            Value::NativeMethod(method) => {
+                #[cfg(feature = "debug-trace")]
+                if let Some(receiver) = args.first_positional() {
+                    self.trace_opaque_method_effect(receiver);
+                }
+                method.call_unbound(args, self)
+            }
             Value::ModuleFunction(mf) => mf.call(self, args),
             Value::DefFunction(func_id) => {
                 // Defined function without defaults, captured variables or a globals dict

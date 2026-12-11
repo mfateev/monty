@@ -46,6 +46,11 @@ pub struct CodeBuilder {
     /// Populated during compilation to enable proper NameError messages
     /// when accessing undefined local variables.
     local_names: Vec<Option<StringId>>,
+
+    #[cfg(feature = "debug-trace")]
+    trace_statements: Vec<super::code::TraceStatement>,
+    #[cfg(feature = "debug-trace")]
+    trace_parent: Option<usize>,
 }
 
 impl CodeBuilder {
@@ -294,6 +299,26 @@ impl CodeBuilder {
         Offset(self.bytecode.len())
     }
 
+    #[cfg(feature = "debug-trace")]
+    pub(crate) fn begin_trace_statement(&mut self, is_loop: bool, range: Option<CodeRange>) -> usize {
+        let index = self.trace_statements.len();
+        self.trace_statements.push(super::code::TraceStatement {
+            start: u32::try_from(self.bytecode.len()).unwrap_or(u32::MAX),
+            end: 0,
+            range: range.unwrap_or_default(),
+            parent: self.trace_parent,
+            is_loop,
+        });
+        self.trace_parent = Some(index);
+        index
+    }
+
+    #[cfg(feature = "debug-trace")]
+    pub(crate) fn end_trace_statement(&mut self, index: usize) {
+        self.trace_statements[index].end = u32::try_from(self.bytecode.len()).unwrap_or(u32::MAX);
+        self.trace_parent = self.trace_statements[index].parent;
+    }
+
     /// Returns the current source position for compile-time diagnostics.
     #[must_use]
     pub fn current_position(&self) -> CodeRange {
@@ -446,13 +471,16 @@ impl CodeBuilder {
     pub fn build(self) -> Code {
         // Unnamed slots use the sentinel understood by local-name lookup.
         let local_names = self.local_names.into_iter().map(Option::unwrap_or_default).collect();
-        Code::new(
+        let code = Code::new(
             self.bytecode,
             self.constants,
             self.location_table,
             self.exception_table,
             local_names,
-        )
+        );
+        #[cfg(feature = "debug-trace")]
+        let code = code.with_trace_statements(self.trace_statements);
+        code
     }
 
     /// Records the current location in the location table if set and not

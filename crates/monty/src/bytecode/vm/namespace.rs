@@ -12,6 +12,8 @@ use std::{iter, ops::Not};
 use ahash::{AHashMap, AHashSet};
 
 use super::{CallFrame, VM};
+#[cfg(feature = "debug-trace")]
+use crate::debug_trace;
 use crate::{
     bytecode::{FrameExit, NAME_CALLABLE, NAME_GLOBAL_ONLY, NAME_REQUIRE_BINDING},
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult},
@@ -509,28 +511,86 @@ impl<'h> VM<'h> {
     pub(super) fn store_name(&mut self, slot: u16, name_id: StringId, flags: u8) -> RunResult<()> {
         let value = self.pop();
         match self.frame_namespace() {
-            (_, Some(locals)) if flags & NAME_GLOBAL_ONLY == 0 => self.namespace_set(locals, name_id, value),
+            (_, Some(locals)) if flags & NAME_GLOBAL_ONLY == 0 => {
+                #[cfg(feature = "debug-trace")]
+                let before = self.trace_namespace_value(locals, name_id);
+                self.namespace_set(locals, name_id, value)?;
+                #[cfg(feature = "debug-trace")]
+                self.trace_namespace_change("local", name_id, before, self.trace_namespace_value(locals, name_id));
+                Ok(())
+            }
             (FrameGlobals::Slots, _) => {
                 self.set_global_slot(slot, value);
                 Ok(())
             }
-            (FrameGlobals::Dict(dict), _) => self.namespace_set(dict, name_id, value),
+            (FrameGlobals::Dict(dict), _) => {
+                #[cfg(feature = "debug-trace")]
+                let before = self.trace_namespace_value(dict, name_id);
+                self.namespace_set(dict, name_id, value)?;
+                #[cfg(feature = "debug-trace")]
+                self.trace_namespace_change("global", name_id, before, self.trace_namespace_value(dict, name_id));
+                Ok(())
+            }
         }
     }
 
     /// `DeleteName`: unbinds `name_id` where [`store_name`](Self::store_name)
     /// would bind it; `NameError` if it is not bound there.
     pub(super) fn delete_name(&mut self, slot: u16, name_id: StringId, flags: u8) -> RunResult<()> {
+        #[cfg(feature = "debug-trace")]
+        let target = match self.frame_namespace() {
+            (_, Some(locals)) if flags & NAME_GLOBAL_ONLY == 0 => Some((locals, "local")),
+            (FrameGlobals::Dict(dict), _) => Some((dict, "global")),
+            _ => None,
+        };
+        #[cfg(feature = "debug-trace")]
+        let before = target.map(|(dict, _)| self.trace_namespace_value(dict, name_id));
         let removed = match self.frame_namespace() {
             (_, Some(locals)) if flags & NAME_GLOBAL_ONLY == 0 => self.namespace_pop(locals, name_id)?,
             (FrameGlobals::Slots, _) => return self.delete_global(slot),
             (FrameGlobals::Dict(dict), _) => self.namespace_pop(dict, name_id)?,
         };
         if removed {
+            #[cfg(feature = "debug-trace")]
+            if let (Some((_, scope)), Some(before)) = (target, before) {
+                self.trace_namespace_change(scope, name_id, before, serde_json::json!({"kind": "missing"}));
+            }
             Ok(())
         } else {
             Err(ExcType::name_error(self.interns.get_str(name_id)).into())
         }
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_namespace_value(&self, dict_id: HeapId, name_id: StringId) -> serde_json::Value {
+        let HeapData::Dict(dict) = self.heap.get(dict_id) else {
+            return serde_json::json!({"kind": "unavailable", "reason": "namespace_not_dict"});
+        };
+        let name = self.interns.get_str(name_id);
+        for (key, value) in dict {
+            if key.as_str_heap(self.heap, self.interns) == Some(name) {
+                return debug_trace::snapshot_value(value, self.heap, self.interns);
+            }
+        }
+        serde_json::json!({"kind": "missing"})
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_namespace_change(
+        &self,
+        scope: &str,
+        name_id: StringId,
+        before: serde_json::Value,
+        after: serde_json::Value,
+    ) {
+        use serde_json::{Map, json};
+        self.trace_set_context();
+        let mut fields = Map::new();
+        fields.insert("scope".into(), json!(scope));
+        fields.insert("name".into(), json!(self.interns.get_str(name_id)));
+        fields.insert("before".into(), before);
+        fields.insert("after".into(), after);
+        debug_trace::record("binding_change", fields);
     }
 
     /// Builds the dict `locals()` reports for the current frame: a snapshot of

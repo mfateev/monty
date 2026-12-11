@@ -92,6 +92,18 @@ impl<C: ContainsHeap> DropWithContext<C> for Task {
 /// Cannot store `&Code` references - uses `FunctionId` to look up code on resume.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SerializedTaskFrame {
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    pub trace_frame_id: u64,
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    pub trace_entered: bool,
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    pub trace_ended: bool,
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    pub trace_statements: Vec<usize>,
     /// Which function's code this frame executes (None = module-level).
     pub function_id: Option<FunctionId>,
     /// Instruction pointer within this frame's bytecode.

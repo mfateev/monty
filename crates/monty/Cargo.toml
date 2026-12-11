@@ -57,8 +57,12 @@ sha2 = { workspace = true }
 jiff = { workspace = true }
 speedate = "0.18.0"
 jiter = { version = "0.19.0", features = ["num-bigint"] }
+serde_json = { workspace = true, optional = true }
 
 [features]
+# VM observation hooks for the separately built debugger worker. The ordinary
+# runtime does not enable this feature and pays no allocation or dispatch cost.
+debug-trace = ["dep:serde_json"]
 # ref-count-return changes behavior to return information on reference counts to check they're correct
 # should be used for testing only
 ref-count-return = ["test-hooks"]

@@ -11,7 +11,7 @@ use std::{
 use monty_proto::python::{InstanceStore, exc_monty_to_py, exc_py_to_monty, monty_to_py, py_to_monty};
 use monty_types::{
     CallArgs, MontyObject,
-    debug_protocol::{Answer, Command, Event, MAX_FRAME, Response, VERSION},
+    debug_protocol::{Answer, Command, DEFAULT_TRACE_PAGE_BYTES, Event, MAX_FRAME, Response, VERSION},
     unstable,
 };
 use pyo3::{
@@ -20,7 +20,7 @@ use pyo3::{
     types::{PyAny, PyDict, PyModule},
 };
 
-use crate::{args_to_py, error_to_py, position_to_py};
+use crate::{PyTraceOptions, args_to_py, error_to_py, position_to_py};
 
 #[pyclass(name = "DebugSession", module = "pydantic_monty_debug", unsendable)]
 pub(super) struct WorkerDebugSession {
@@ -34,12 +34,13 @@ pub(super) struct WorkerDebugSession {
     remaining_resumes: usize,
     last: Option<Event>,
     timeout: Duration,
+    trace_enabled: bool,
 }
 
 #[pymethods]
 impl WorkerDebugSession {
     #[new]
-    #[pyo3(signature = (source, *, script_name="main.py", inputs=None, max_duration_secs=30.0, max_resumes=1000, max_memory=None, binary_path=None, request_timeout_secs=60.0))]
+    #[pyo3(signature = (source, *, script_name="main.py", inputs=None, max_duration_secs=30.0, max_resumes=1000, max_memory=None, binary_path=None, request_timeout_secs=60.0, trace=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "Python constructor exposes independent limits and worker selection"
@@ -54,7 +55,9 @@ impl WorkerDebugSession {
         max_memory: Option<usize>,
         binary_path: Option<String>,
         request_timeout_secs: f64,
+        trace: Option<PyRef<'_, PyTraceOptions>>,
     ) -> PyResult<Self> {
+        let trace_options = trace.map(|options| options.to_protocol());
         if !max_duration_secs.is_finite() || max_duration_secs <= 0.0 || max_duration_secs > 1_000_000_000.0 {
             return Err(PyValueError::new_err(
                 "max_duration_secs must be a finite positive number no greater than 1,000,000,000",
@@ -133,6 +136,7 @@ impl WorkerDebugSession {
             remaining_resumes: max_resumes,
             last: None,
             timeout: Duration::from_secs_f64(request_timeout_secs),
+            trace_enabled: trace_options.is_some(),
         };
         match session.rpc(&Command::Init {
             version: VERSION,
@@ -142,6 +146,7 @@ impl WorkerDebugSession {
             max_duration_secs,
             max_resumes,
             max_memory,
+            trace: trace_options,
         })? {
             Response::Ready => Ok(session),
             Response::CompileError(error) => Err(exc_monty_to_py(py, error)),
@@ -263,6 +268,46 @@ impl WorkerDebugSession {
         let response = self.rpc(&Command::ResumeFutures(answers))?;
         self.remaining_resumes -= 1;
         self.store_response(py, response)
+    }
+
+    #[pyo3(signature = (*, after_seq=0, max_bytes=DEFAULT_TRACE_PAGE_BYTES))]
+    fn read_trace(&mut self, py: Python<'_>, after_seq: u64, max_bytes: usize) -> PyResult<Py<PyDict>> {
+        if !self.trace_enabled {
+            return Err(PyRuntimeError::new_err("trace mode is not enabled"));
+        }
+        let response = self.rpc(&Command::ReadTrace { after_seq, max_bytes })?;
+        match response {
+            Response::TracePage(page) => {
+                let json = PyModule::import(py, "json")?;
+                let events = page
+                    .events
+                    .iter()
+                    .map(|event| json.getattr("loads")?.call1((&event.json,)).map(Bound::unbind))
+                    .collect::<PyResult<Vec<_>>>()?;
+                let result = PyDict::new(py);
+                result.set_item("events", events)?;
+                result.set_item("last_seq", page.last_seq)?;
+                result.set_item("has_more", page.has_more)?;
+                Ok(result.unbind())
+            }
+            Response::PageTooSmall { required_bytes } => Err(PyValueError::new_err(format!(
+                "PageTooSmall: requires {required_bytes} bytes"
+            ))),
+            Response::PageSizeMismatch => Err(PyValueError::new_err(
+                "PageSizeMismatch: an unacknowledged page is pinned at another size",
+            )),
+            _ => Err(PyRuntimeError::new_err("invalid debug trace response")),
+        }
+    }
+
+    fn ack_trace(&mut self, through_seq: u64) -> PyResult<()> {
+        if !self.trace_enabled {
+            return Err(PyRuntimeError::new_err("trace mode is not enabled"));
+        }
+        match self.rpc(&Command::AckTrace { through_seq })? {
+            Response::TraceAck => Ok(()),
+            _ => Err(PyRuntimeError::new_err("invalid debug trace acknowledgement")),
+        }
     }
 }
 

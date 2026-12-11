@@ -43,6 +43,8 @@ use recursion::{frame_recursion_depth, frozen_frame_depth};
 use scheduler::Scheduler;
 pub(crate) use snapshot_dump::{SnapshotDumpRef, SuspendedExecution};
 
+#[cfg(feature = "debug-trace")]
+use crate::debug_trace;
 use crate::{
     args::ArgValues,
     asyncio::{CallId, TaskId},
@@ -337,6 +339,10 @@ pub(crate) enum FrameResult {
 /// Each frame represents one level in the call stack and owns its own
 /// instruction pointer. This design avoids sync bugs on call/return.
 #[derive(Debug)]
+#[cfg_attr(
+    feature = "debug-trace",
+    expect(clippy::struct_excessive_bools, reason = "debug-only frame lifecycle flags")
+)]
 pub struct CallFrame<'code> {
     /// Compiled body, stable even when runtime compilation publishes more functions.
     code: &'code Code,
@@ -405,6 +411,14 @@ pub struct CallFrame<'code> {
     /// Whether this frame runs a generator or advances a `yield from` delegate;
     /// owns the running generator's reference until the frame yields or returns.
     generator: GeneratorRole,
+    #[cfg(feature = "debug-trace")]
+    trace_frame_id: u64,
+    #[cfg(feature = "debug-trace")]
+    trace_entered: bool,
+    #[cfg(feature = "debug-trace")]
+    trace_ended: bool,
+    #[cfg(feature = "debug-trace")]
+    trace_statements: Vec<usize>,
 }
 
 /// Narrows a VM stack index to the frame's `u32` field.
@@ -446,6 +460,14 @@ impl<'code> CallFrame<'code> {
             result: FrameResult::Value,
             import_from_module: None,
             generator: GeneratorRole::default(),
+            #[cfg(feature = "debug-trace")]
+            trace_frame_id: debug_trace::next_frame_id(),
+            #[cfg(feature = "debug-trace")]
+            trace_entered: false,
+            #[cfg(feature = "debug-trace")]
+            trace_ended: false,
+            #[cfg(feature = "debug-trace")]
+            trace_statements: Vec::new(),
         }
     }
 
@@ -468,6 +490,12 @@ impl<'code> CallFrame<'code> {
         self.call_offset = None;
         self.should_return = false;
         self.is_parked = true;
+        #[cfg(feature = "debug-trace")]
+        {
+            self.trace_statements.clear();
+            self.trace_entered = false;
+            self.trace_ended = false;
+        }
         self.is_initializer = false;
         self.result = FrameResult::Value;
         debug_assert!(self.namespace.is_none(), "parked frame still owns a namespace");
@@ -507,6 +535,14 @@ impl<'code> CallFrame<'code> {
             result: FrameResult::Value,
             import_from_module: None,
             generator: GeneratorRole::default(),
+            #[cfg(feature = "debug-trace")]
+            trace_frame_id: debug_trace::next_frame_id(),
+            #[cfg(feature = "debug-trace")]
+            trace_entered: false,
+            #[cfg(feature = "debug-trace")]
+            trace_ended: false,
+            #[cfg(feature = "debug-trace")]
+            trace_statements: Vec::new(),
         }
     }
 }
@@ -614,6 +650,18 @@ impl CallFrame<'_> {
 /// the pre-compiled Code object on resume. Module-level code uses `None`.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct SerializedFrame {
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    trace_frame_id: u64,
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    trace_entered: bool,
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    trace_ended: bool,
+    #[cfg(feature = "debug-trace")]
+    #[serde(skip)]
+    trace_statements: Vec<usize>,
     /// Which function's code this frame executes (None = module-level).
     #[serde(rename = "F")]
     function_id: Option<FunctionId>,
@@ -676,6 +724,14 @@ impl CallFrame<'_> {
             "cannot serialize frame marked for return - not yet supported"
         );
         SerializedFrame {
+            #[cfg(feature = "debug-trace")]
+            trace_frame_id: self.trace_frame_id,
+            #[cfg(feature = "debug-trace")]
+            trace_entered: self.trace_entered,
+            #[cfg(feature = "debug-trace")]
+            trace_ended: self.trace_ended,
+            #[cfg(feature = "debug-trace")]
+            trace_statements: mem::take(&mut self.trace_statements),
             function_id: self.function_id,
             ip: self.ip,
             stack_base: self.stack_base(),
@@ -915,6 +971,283 @@ pub struct VM<'h> {
 }
 
 impl<'h> VM<'h> {
+    #[cfg(feature = "debug-trace")]
+    fn trace_set_context(&self) {
+        debug_trace::set_context(
+            self.suspension_position(),
+            self.debug_task_id(),
+            self.current_frame.trace_frame_id,
+        );
+    }
+
+    #[cfg(feature = "debug-trace")]
+    pub(crate) fn trace_object_change(&self, id: HeapId, operation: &str) {
+        self.trace_set_context();
+        debug_trace::record_object_change(id, self.heap, self.interns, operation);
+    }
+
+    #[cfg(feature = "debug-trace")]
+    pub(crate) fn trace_gap(&self, reason: &str, id: Option<HeapId>) {
+        self.trace_set_context();
+        debug_trace::record_gap(reason, id);
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_statement_position(&self, index: usize) -> SourceRange {
+        let range = self.current_frame.code.trace_statement(index).range;
+        if range.end_byte <= range.start_byte {
+            self.suspension_position()
+        } else {
+            let mut start = range.start_byte as usize;
+            let filename = self.interns.get_filename(range.filename);
+            if filename == self.env.script_name && start <= self.env.debug_source.len() {
+                let source = self.env.debug_source;
+                let line_start = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
+                let prefix = source[line_start..start].trim_end_matches([' ', '\t']);
+                for keyword in [
+                    "async def",
+                    "continue",
+                    "return",
+                    "assert",
+                    "import",
+                    "while",
+                    "break",
+                    "raise",
+                    "class",
+                    "match",
+                    "with",
+                    "from",
+                    "elif",
+                    "else",
+                    "try",
+                    "for",
+                    "del",
+                    "def",
+                    "if",
+                ] {
+                    if let Some(index) = prefix.strip_suffix(keyword).map(str::len)
+                        && (index == 0 || b" \t;:".contains(&prefix.as_bytes()[index - 1]))
+                    {
+                        start = line_start + index;
+                        break;
+                    }
+                }
+            }
+            SourceRange::new(
+                filename,
+                u32::try_from(start).unwrap_or(range.start_byte),
+                range.end_byte,
+            )
+        }
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_close_statements(&mut self, retain: usize, exit_kind: &str) {
+        use serde_json::{Map, json};
+
+        use crate::debug_trace::record;
+        while self.current_frame.trace_statements.len() > retain {
+            let index = self
+                .current_frame
+                .trace_statements
+                .pop()
+                .expect("statement stack length checked");
+            let mut fields = Map::new();
+            fields.insert("position".into(), json!(self.trace_statement_position(index)));
+            fields.insert("exit_kind".into(), json!(exit_kind));
+            record("statement_after", fields);
+        }
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_close_loop_visit(&mut self, target: usize) {
+        if let Some(index) = self
+            .current_frame
+            .trace_statements
+            .iter()
+            .rposition(|&id| self.current_frame.code.trace_statement(id).is_loop)
+        {
+            let target_path = self.current_frame.code.trace_statement_path(target);
+            if target_path.len() == index + 1 && target_path[index] == self.current_frame.trace_statements[index] {
+                self.trace_close_statements(index, "normal");
+            }
+        }
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_at_opcode(&mut self) {
+        use serde_json::{Map, json};
+
+        use crate::debug_trace::{record, snapshot_value};
+        if !debug_trace::is_collecting() {
+            return;
+        }
+
+        self.trace_set_context();
+        if !self.current_frame.trace_entered {
+            self.current_frame.trace_entered = true;
+            let function_name = self.current_frame.function_id.map_or_else(
+                || "<module>".to_owned(),
+                |id| {
+                    self.interns
+                        .get_str(self.interns.get_function(id).name.name_id)
+                        .to_owned()
+                },
+            );
+            let argument_count = self
+                .current_frame
+                .function_id
+                .map_or(0, |id| self.interns.get_function(id).signature.param_names().count());
+            let mut arguments = Map::new();
+            let mut argument_bytes = 0usize;
+            let mut arguments_limited = false;
+            for slot in 0..argument_count.min(usize::from(self.current_frame.locals_count)) {
+                let slot = u16::try_from(slot).expect("parameter count fits frame locals");
+                if let Some(name_id) = self.current_frame.code.local_name(slot) {
+                    let index = self.current_frame.stack_base() + usize::from(slot);
+                    if let Some(value) = self.stack.get(index)
+                        && !matches!(value, Value::Undefined)
+                    {
+                        let name = self.interns.get_str(name_id);
+                        let snapshot = snapshot_value(value, self.heap, self.interns);
+                        argument_bytes = argument_bytes
+                            .saturating_add(name.len())
+                            .saturating_add(serde_json::to_vec(&snapshot).map_or(usize::MAX, |bytes| bytes.len()));
+                        if argument_bytes > debug_trace::max_event_bytes() / 2 {
+                            arguments_limited = true;
+                            break;
+                        }
+                        arguments.insert(name.to_owned(), snapshot);
+                    }
+                }
+            }
+            let mut fields = Map::new();
+            fields.insert("function_name".into(), json!(function_name));
+            fields.insert(
+                "arguments".into(),
+                if arguments_limited {
+                    json!({"kind": "unavailable", "reason": "event_limit"})
+                } else {
+                    serde_json::Value::Object(arguments)
+                },
+            );
+            record("frame_enter", fields);
+        }
+        let next = self.current_frame.code.trace_statement_path(self.instruction_ip);
+        let common = self
+            .current_frame
+            .trace_statements
+            .iter()
+            .zip(&next)
+            .take_while(|(old, new)| old == new)
+            .count();
+        self.trace_close_statements(common, "normal");
+        for &index in next.iter().skip(common) {
+            let mut fields = Map::new();
+            fields.insert("position".into(), json!(self.trace_statement_position(index)));
+            record("statement_before", fields);
+            self.current_frame.trace_statements.push(index);
+        }
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_binding(&self, scope: &str, name: &str, before: &Value, after: &Value) {
+        use serde_json::{Map, json};
+
+        use crate::debug_trace::{record, snapshot_value};
+        self.trace_set_context();
+        let mut fields = Map::new();
+        fields.insert("scope".into(), json!(scope));
+        fields.insert("name".into(), json!(name));
+        fields.insert("before".into(), snapshot_value(before, self.heap, self.interns));
+        fields.insert("after".into(), snapshot_value(after, self.heap, self.interns));
+        record("binding_change", fields);
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_return(&mut self, result: &Value) {
+        use serde_json::Map;
+
+        use crate::debug_trace::{record, snapshot_value};
+        self.trace_set_context();
+        self.trace_close_statements(0, "return");
+        let mut fields = Map::new();
+        fields.insert("result".into(), snapshot_value(result, self.heap, self.interns));
+        record("frame_exit", fields);
+        self.current_frame.trace_ended = true;
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_jump_exit_kind(&self) -> Option<&'static str> {
+        let position = self.suspension_position();
+        if position.filename != self.env.script_name {
+            return None;
+        }
+        let source = self
+            .env
+            .debug_source
+            .as_bytes()
+            .get(position.start as usize..position.end as usize)?;
+        match source {
+            b"break" => Some("break"),
+            b"continue" => Some("continue"),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_jump_statement_exit(&mut self, exit_kind: &str) {
+        self.trace_set_context();
+        self.trace_close_statements(0, exit_kind);
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_raised_statement(&mut self) {
+        self.trace_set_context();
+        self.trace_close_statements(0, "raised");
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_exception_exit(&mut self, error: &RunError) {
+        use serde_json::{Map, json};
+
+        use crate::debug_trace::record;
+        self.trace_raised_statement();
+        if self.current_frame.trace_ended {
+            return;
+        }
+        let mut fields = Map::new();
+        let error_type = match error {
+            RunError::Exc(raised) | RunError::UncatchableExc(raised) => raised.exc.exc_type().to_string(),
+            RunError::Internal(_) => "InternalError".to_owned(),
+        };
+        fields.insert(
+            "error".into(),
+            json!({"kind": "unavailable", "reason": "exception_payload", "type": error_type}),
+        );
+        record("frame_exit", fields);
+        self.current_frame.trace_ended = true;
+    }
+
+    #[cfg(feature = "debug-trace")]
+    fn trace_branch(&self, reason: &str, outcome: Option<bool>, condition: Option<&Value>, target: usize) {
+        use serde_json::{Map, json};
+
+        use crate::debug_trace::{record, snapshot_value};
+        self.trace_set_context();
+        let mut fields = Map::new();
+        fields.insert("reason".into(), json!(reason));
+        fields.insert("outcome".into(), json!(outcome));
+        fields.insert("target_offset".into(), json!(target));
+        if let Some(value) = condition {
+            fields.insert("value".into(), snapshot_value(value, self.heap, self.interns));
+        }
+        if let Some(position) = self.code_position(self.current_frame.code, target) {
+            fields.insert("target_position".into(), json!(position));
+        }
+        record("branch", fields);
+    }
+
     pub(crate) fn debug_task_id(&self) -> u32 {
         self.scheduler
             .current_task_id()
@@ -1015,6 +1348,14 @@ impl<'h> VM<'h> {
             .map(|sf| {
                 let code = frame_code(interns, &program.module_code, sf.function_id);
                 CallFrame {
+                    #[cfg(feature = "debug-trace")]
+                    trace_frame_id: sf.trace_frame_id,
+                    #[cfg(feature = "debug-trace")]
+                    trace_entered: sf.trace_entered,
+                    #[cfg(feature = "debug-trace")]
+                    trace_ended: sf.trace_ended,
+                    #[cfg(feature = "debug-trace")]
+                    trace_statements: sf.trace_statements,
                     code,
                     bytecode: code.bytecode(),
                     ip: sf.ip,
@@ -1405,6 +1746,9 @@ impl<'h> VM<'h> {
                 Opcode::from_repr(byte).expect("invalid opcode in bytecode")
             };
 
+            #[cfg(feature = "debug-trace")]
+            self.trace_at_opcode();
+
             match opcode {
                 // ============================================================
                 // Stack Operations
@@ -1737,27 +2081,64 @@ impl<'h> VM<'h> {
                 Opcode::Jump => {
                     let offset = self.current_frame.fetch_i16();
                     jump_relative!(self.current_frame.ip, offset);
+                    #[cfg(feature = "debug-trace")]
+                    {
+                        let exit = self.trace_jump_exit_kind();
+                        if let Some(exit) = exit {
+                            self.trace_jump_statement_exit(exit);
+                        } else if offset < 0 {
+                            self.trace_close_loop_visit(self.current_frame.ip);
+                        }
+                        self.trace_branch(
+                            exit.unwrap_or(if offset < 0 { "loop_repeat" } else { "jump" }),
+                            None,
+                            None,
+                            self.current_frame.ip,
+                        );
+                    }
                 }
                 Opcode::JumpIfTrue => {
                     let offset = self.current_frame.fetch_i16();
                     let cond = self.pop();
                     let result = cond.py_bool(self);
-                    cond.drop_with(self);
                     match result {
-                        Ok(true) => jump_relative!(self.current_frame.ip, offset),
-                        Ok(false) => {}
-                        Err(error) => catch!(self, error),
+                        Ok(true) => {
+                            jump_relative!(self.current_frame.ip, offset);
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("condition", Some(true), Some(&cond), self.current_frame.ip);
+                            cond.drop_with(self);
+                        }
+                        Ok(false) => {
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("condition", Some(false), Some(&cond), self.current_frame.ip);
+                            cond.drop_with(self);
+                        }
+                        Err(error) => {
+                            cond.drop_with(self);
+                            catch!(self, error);
+                        }
                     }
                 }
                 Opcode::JumpIfFalse => {
                     let offset = self.current_frame.fetch_i16();
                     let cond = self.pop();
                     let result = cond.py_bool(self);
-                    cond.drop_with(self);
                     match result {
-                        Ok(false) => jump_relative!(self.current_frame.ip, offset),
-                        Ok(true) => {}
-                        Err(error) => catch!(self, error),
+                        Ok(false) => {
+                            jump_relative!(self.current_frame.ip, offset);
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("condition", Some(false), Some(&cond), self.current_frame.ip);
+                            cond.drop_with(self);
+                        }
+                        Ok(true) => {
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("condition", Some(true), Some(&cond), self.current_frame.ip);
+                            cond.drop_with(self);
+                        }
+                        Err(error) => {
+                            cond.drop_with(self);
+                            catch!(self, error);
+                        }
                     }
                 }
                 Opcode::JumpIfTrueOrPop => {
@@ -1765,10 +2146,16 @@ impl<'h> VM<'h> {
                     let value = self.pop();
                     match value.py_bool(self) {
                         Ok(true) => {
-                            self.push(value);
                             jump_relative!(self.current_frame.ip, offset);
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("short_circuit", Some(true), Some(&value), self.current_frame.ip);
+                            self.push(value);
                         }
-                        Ok(false) => value.drop_with(self),
+                        Ok(false) => {
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("short_circuit", Some(false), Some(&value), self.current_frame.ip);
+                            value.drop_with(self);
+                        }
                         Err(error) => {
                             value.drop_with(self);
                             catch!(self, error);
@@ -1779,10 +2166,16 @@ impl<'h> VM<'h> {
                     let offset = self.current_frame.fetch_i16();
                     let value = self.pop();
                     match value.py_bool(self) {
-                        Ok(true) => value.drop_with(self),
+                        Ok(true) => {
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("short_circuit", Some(true), Some(&value), self.current_frame.ip);
+                            value.drop_with(self);
+                        }
                         Ok(false) => {
-                            self.push(value);
                             jump_relative!(self.current_frame.ip, offset);
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("short_circuit", Some(false), Some(&value), self.current_frame.ip);
+                            self.push(value);
                         }
                         Err(error) => {
                             value.drop_with(self);
@@ -1803,12 +2196,18 @@ impl<'h> VM<'h> {
                     let stack_base = self.stack.len();
                     let result = PyValue::from_heap(heap_id, self.heap).py_next(self);
                     match result {
-                        Ok(Some(CallResult::Value(item))) => self.push(item),
+                        Ok(Some(CallResult::Value(item))) => {
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("loop_repeat", None, None, self.current_frame.ip);
+                            self.push(item);
+                        }
                         Ok(Some(call)) => handle_call_result!(self, self.catch_deferred_iteration(call, stack_base)),
                         Err(error) if !error.is_stop_iteration() => catch!(self, error),
                         Ok(None) | Err(_) => {
                             self.pop().drop_with(self);
                             jump_relative!(self.current_frame.ip, offset);
+                            #[cfg(feature = "debug-trace")]
+                            self.trace_branch("loop_exit", None, None, self.current_frame.ip);
                         }
                     }
                 }
@@ -2060,6 +2459,8 @@ impl<'h> VM<'h> {
                         }
                         continue;
                     }
+                    #[cfg(feature = "debug-trace")]
+                    self.trace_return(&value);
                     if self.suspended_frames.is_empty() {
                         // Last frame - check if this is main task or spawned task
                         let is_main_task = self.is_main_task();
@@ -2934,6 +3335,10 @@ impl<'h> VM<'h> {
         let value = self.pop();
         let index = self.current_frame.stack_base() + slot as usize;
         let old_value = mem::replace(&mut self.stack[index], value);
+        #[cfg(feature = "debug-trace")]
+        if let Some(name_id) = self.current_frame.code.local_name(slot) {
+            self.trace_binding("local", self.interns.get_str(name_id), &old_value, &self.stack[index]);
+        }
         old_value.drop_with(self);
     }
 
@@ -2949,6 +3354,10 @@ impl<'h> VM<'h> {
                 self.unbound_local_error(slot, name)
             })
         } else {
+            #[cfg(feature = "debug-trace")]
+            if let Some(name_id) = self.current_frame.code.local_name(slot) {
+                self.trace_binding("local", self.interns.get_str(name_id), &old_value, &Value::Undefined);
+            }
             old_value.drop_with(self);
             Ok(())
         }
@@ -3012,6 +3421,15 @@ impl<'h> VM<'h> {
     /// Binds `value` at a global slot, releasing what the slot held.
     fn set_global_slot(&mut self, slot: u16, value: Value) {
         let old_value = mem::replace(&mut self.globals[slot as usize], value);
+        #[cfg(feature = "debug-trace")]
+        if let Some(name_id) = self.global_name(slot) {
+            self.trace_binding(
+                "global",
+                self.interns.get_str(name_id),
+                &old_value,
+                &self.globals[slot as usize],
+            );
+        }
         old_value.drop_with(self);
     }
 
@@ -3024,6 +3442,10 @@ impl<'h> VM<'h> {
             return Err(self.name_error(slot, name));
         }
         let old_value = mem::replace(&mut self.globals[slot as usize], Value::Undefined);
+        #[cfg(feature = "debug-trace")]
+        if let Some(name_id) = self.global_name(slot) {
+            self.trace_binding("global", self.interns.get_str(name_id), &old_value, &Value::Undefined);
+        }
         old_value.drop_with(self);
         Ok(())
     }
@@ -3132,6 +3554,15 @@ impl<'h> VM<'h> {
             panic!("StoreCell: entry is not a Cell")
         };
         mem::swap(&mut cell.get_mut(this.heap).0, value);
+        #[cfg(feature = "debug-trace")]
+        if let Some(name_id) = this.current_frame.code.local_name(slot) {
+            this.trace_binding(
+                "closure",
+                this.interns.get_str(name_id),
+                value,
+                this.local_cell_value(slot),
+            );
+        }
     }
 
     /// Unbinds a closure cell, distinguishing an unbound local from a free variable.
@@ -3148,6 +3579,10 @@ impl<'h> VM<'h> {
         if matches!(value, Value::Undefined) {
             Err(this.unbound_cell_error(slot))
         } else {
+            #[cfg(feature = "debug-trace")]
+            if let Some(name_id) = this.current_frame.code.local_name(slot) {
+                this.trace_binding("closure", this.interns.get_str(name_id), value, &Value::Undefined);
+            }
             Ok(())
         }
     }

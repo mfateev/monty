@@ -19,6 +19,8 @@ use std::{
 use monty_types::{DEFAULT_GC_INTERVAL, MontyUuid, ResourceTracker};
 use serde::{de::Error as _, ser::SerializeStruct};
 
+#[cfg(feature = "debug-trace")]
+use crate::debug_trace;
 #[cfg(feature = "ref-count-return")]
 use crate::types::TypeRef;
 use crate::{
@@ -317,6 +319,8 @@ impl<'a> HeapReader<'a> {
     pub fn allocate_as<T: HeapPayload>(&self, value: T) -> HeapAllocation<'a, T> {
         let entry = self.heap.new_entry(value.into_heap_data());
         let (id, slot) = self.heap.entries.allocate_with_slot(entry);
+        #[cfg(feature = "debug-trace")]
+        debug_trace::on_allocate(id);
         HeapAllocation {
             id,
             ptr: HeapPtr {
@@ -344,6 +348,8 @@ impl<'a> HeapReader<'a> {
     pub fn protect_mut<'t, U: ?Sized>(&mut self, value: &'t mut U) -> BorrowedHeapReadMut<'t, 'a, U> {
         BorrowedHeapReadMut {
             inner: HeapReadMut {
+                #[cfg(feature = "debug-trace")]
+                trace_id: None,
                 read: HeapRead {
                     value: NonNull::from(value),
                     borrow: PhantomData,
@@ -601,6 +607,8 @@ pub struct HeapRead<'a, T: ?Sized> {
 /// from the source lifetime or reader count held by its owner.
 pub struct HeapReadMut<'a, T: ?Sized> {
     read: HeapRead<'a, T>,
+    #[cfg(feature = "debug-trace")]
+    trace_id: Option<HeapId>,
 }
 
 impl<'a, T: ?Sized> Deref for HeapReadMut<'a, T> {
@@ -654,6 +662,10 @@ impl<'a, T: ?Sized> HeapRead<'a, T> {
 }
 
 impl<'a, T: ?Sized> HeapReadMut<'a, T> {
+    #[cfg(feature = "debug-trace")]
+    pub(crate) fn trace_id(&self) -> Option<HeapId> {
+        self.trace_id
+    }
     /// Exclusively borrows the payload, not the capability; aliases share the reader lock.
     pub fn get_mut<'r>(&'r self, _: &'r mut HeapReader<'a>) -> &'r mut T {
         let mut value = self.read.value;
@@ -671,6 +683,8 @@ impl<'a, T: ?Sized> HeapReadMut<'a, T> {
     unsafe fn cast_as_member_ref_mut<U>(&self, offset: usize) -> BorrowedHeapReadMut<'_, 'a, U> {
         BorrowedHeapReadMut {
             inner: HeapReadMut {
+                #[cfg(feature = "debug-trace")]
+                trace_id: self.trace_id,
                 read: HeapRead {
                     // SAFETY: caller guarantees offset points to a valid field of type U within T
                     value: unsafe { self.read.value.byte_add(offset) }.cast(),
@@ -905,6 +919,8 @@ impl<'a> HeapPtr<'a> {
                 id,
                 readers,
                 read: HeapReadMut {
+                    #[cfg(feature = "debug-trace")]
+                    trace_id: Some(id),
                     read: HeapRead {
                         // SAFETY: The pointer is derived from the UnsafeCell's `*mut` via byte
                         // offset, preserving the `SharedReadWrite` permission. No reference retag
@@ -948,6 +964,8 @@ impl<'a> HeapPtr<'a> {
                 id,
                 readers,
                 read: HeapReadMut {
+                    #[cfg(feature = "debug-trace")]
+                    trace_id: Some(id),
                     read: HeapRead {
                         value,
                         borrow: PhantomData,
@@ -1425,7 +1443,10 @@ impl Heap {
     /// (strings, bytes, …) cannot participate in cycles and don't count
     /// against the GC interval.
     pub fn allocate(&self, data: HeapData) -> HeapId {
-        self.entries.allocate(self.new_entry(data))
+        let id = self.entries.allocate(self.new_entry(data));
+        #[cfg(feature = "debug-trace")]
+        debug_trace::on_allocate(id);
+        id
     }
 
     /// Builds the initialized entry shared by typed and untyped allocation.

@@ -48,10 +48,62 @@ The default `max_duration_secs=30` bounds total interpreter execution time, excl
 The default `max_resumes=1000` bounds host round trips, including breakpoint resumes.
 Set `max_memory` to enable the worker's allocator-backed memory cap; it is not a strict process RSS cap.
 `request_timeout_secs` defaults to 60 and kills a worker that does not answer a request in time.
-Sandbox `print()` output is suppressed in this debug API.
+Sandbox `print()` output is suppressed unless tracing is enabled; traced runs record stdout and stderr fragments as
+`output_chunk` events.
 The interpreter runs in a dedicated subprocess; an abort loses that session but does not end Python.
 Use each session on the thread that created it; sessions can coexist in that thread.
 See the [Python debugger reference](api/python/debugger.md) for method signatures and event fields.
+
+## State-change trace
+
+Pass `trace=TraceOptions()` to record one run without setting breakpoints. Use a worker built from the same checkout
+with the `debug-trace` Cargo feature, selected through `binary_path`:
+
+```bash
+cargo build --release -p monty-runtime --features debug-trace --bin monty
+```
+
+```python
+from pydantic_monty_debug import DebugSession, TraceOptions
+
+session = DebugSession("x = 1; x = 2\nx", trace=TraceOptions(), binary_path="target/release/monty")
+event = session.start()
+cursor = 0
+while True:
+    page = session.read_trace(after_seq=cursor)
+    if not page["events"]:
+        break
+    persist_idempotently(page["events"])
+    session.ack_trace(page["last_seq"])
+    cursor = page["last_seq"]
+    if not page["has_more"]:
+        break
+```
+
+Read after each `start()` or `resume*()` result. `read_trace` and `ack_trace` leave a stopped VM paused and do not count
+against `max_resumes` or interpreter execution time. The trace remains readable after `complete` or `error`. A page is
+pinned until acknowledged: retrying with the same cursor and size returns the same events. A different size returns
+`PageSizeMismatch`; a page too small for its next event returns `PageTooSmall` with the required byte count and pins
+nothing. Acknowledge only events already stored by the caller. Sequence numbers, task IDs, frame IDs, object IDs, and
+pending host call IDs continue across suspensions. A worker crash or timeout loses the unacknowledged tail.
+
+`TraceOptions` defaults to 100,000 events, 32,000,000 retained event bytes, 65,536 bytes per detached value, and
+524,288 bytes per event. A read defaults to 1 MiB and cannot exceed 8 MiB. Per-value and per-event overflows replace
+the affected value with `unavailable`. Exhausting the total budget emits one `trace_truncated` event; execution
+continues. A collector failure emits `trace_error` and leaves the captured prefix readable.
+
+Trace events include frame entry and exit, statement entry and exit, bindings, object changes, branches, host call and
+name lookup suspension and settlement, and stdout/stderr fragments. Each VM event carries a source byte range,
+`task_id`, and `frame_id`. A binding's `before` or `after` is `missing` when unbound. Mutable snapshots carry a
+session-local `object_id`; repeated references use `ref`. Values are copied without calling user code or exporting
+host objects. `object_change` covers list item and slice edits, append, insert, pop, remove, clear, extend, reverse,
+sort, and in-place add/multiply; dict item edits, update, pop, clear, setdefault, and popitem; set add, remove,
+discard, pop, clear, intersection/difference updates and in-place set algebra; and instance/class attribute writes.
+Other native mutable types, descriptor effects, and opaque item or attribute writes can emit `trace_gap` and should be
+treated as a partial value timeline. In-memory stream writes are not stdout/stderr events.
+
+Tracing is compiled out of normal `monty` builds. The normal worker, `MontySession` client, production subprocess
+protocol, and persisted VM snapshot format do not gain per-object trace fields or trace dispatch hooks.
 
 ## Rust
 

@@ -208,6 +208,10 @@ impl<'h> HeapReadMut<'h, List> {
             removed.drop_with(vm);
         }
 
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = self.trace_id() {
+            vm.trace_object_change(id, "list.slice_set");
+        }
         Ok(())
     }
 
@@ -241,6 +245,10 @@ impl<'h> HeapReadMut<'h, List> {
                 items.truncate(write);
             }
         }
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = self.trace_id() {
+            vm.trace_object_change(id, "list.slice_delete");
+        }
         Ok(())
     }
 
@@ -265,10 +273,18 @@ impl<'h> HeapReadMut<'h, List> {
         let (len, capacity) = (this.items.len(), this.items.capacity());
         if len < capacity {
             this.items.push(item);
+            #[cfg(feature = "debug-trace")]
+            if let Some(id) = self.trace_id() {
+                vm.trace_object_change(id, "list.append");
+            }
             Ok(())
         } else {
             let item = check_value_buffer_growth(vm, len, capacity, item)?;
             self.get_mut(vm.heap).items.push(item);
+            #[cfg(feature = "debug-trace")]
+            if let Some(id) = self.trace_id() {
+                vm.trace_object_change(id, "list.append");
+            }
             Ok(())
         }
     }
@@ -305,6 +321,10 @@ impl<'h> HeapReadMut<'h, List> {
             this.items.push(item);
         } else {
             this.items.insert(index, item);
+        }
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = self.trace_id() {
+            vm.trace_object_change(id, "list.insert");
         }
         Ok(())
     }
@@ -611,6 +631,10 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, List> {
 
         // Replace value (old one dropped by defer_drop_mut guard)
         mem::swap(&mut self.get_mut(vm.heap).items[idx], value);
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = self.trace_id() {
+            vm.trace_object_change(id, "list.item_set");
+        }
 
         Ok(())
     }
@@ -629,6 +653,10 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, List> {
             let idx = usize::try_from(index).expect("index validated non-negative");
             let item = self.get_mut(vm.heap).items.remove(idx);
             item.drop_with(vm);
+            #[cfg(feature = "debug-trace")]
+            if let Some(id) = self.trace_id() {
+                vm.trace_object_change(id, "list.item_delete");
+            }
             Ok(())
         }
     }
@@ -767,6 +795,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, List> {
             self.get_mut(vm.heap).extend_owned(source_items);
         }
 
+        #[cfg(feature = "debug-trace")]
+        vm.trace_object_change(self.id(), "list.inplace_add");
         Ok(true)
     }
 
@@ -789,6 +819,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, List> {
             let items = mem::take(&mut self.get_mut(vm.heap).items);
             self.get_mut(vm.heap).contains_refs = false;
             items.drop_with(vm);
+            #[cfg(feature = "debug-trace")]
+            vm.trace_object_change(self.id(), "list.inplace_multiply");
             return Ok(true);
         }
 
@@ -807,6 +839,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, List> {
             self.get_mut(vm.heap).items.push(item);
             vm.heap.tracker().check_time_every(index)?;
         }
+        #[cfg(feature = "debug-trace")]
+        vm.trace_object_change(self.id(), "list.inplace_multiply");
         Ok(true)
     }
 
@@ -1108,7 +1142,12 @@ impl<'heap> PyAttrs<'heap> for PyListImpl {
 
         // Remove and return the item
         let idx = usize::try_from(normalized).expect("index validated non-negative");
-        Ok(list.get_mut(vm.heap).items.remove(idx))
+        let removed = list.get_mut(vm.heap).items.remove(idx);
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = list.trace_id() {
+            vm.trace_object_change(id, "list.pop");
+        }
+        Ok(removed)
     }
 
     /// Implements Python's `list.remove(value)` method.
@@ -1140,6 +1179,10 @@ impl<'heap> PyAttrs<'heap> for PyListImpl {
                 if idx < this.items.len() {
                     let removed = this.items.remove(idx);
                     removed.drop_with(vm.heap);
+                    #[cfg(feature = "debug-trace")]
+                    if let Some(id) = list.trace_id() {
+                        vm.trace_object_change(id, "list.remove");
+                    }
                 }
                 Ok(Value::None)
             }
@@ -1154,6 +1197,10 @@ impl<'heap> PyAttrs<'heap> for PyListImpl {
     fn clear<'h>(list: &HeapReadMut<'h, List>, args: ArgValues, vm: &mut VM<'h>) -> RunResult<Value> {
         args.check_zero_args("list.clear", vm.heap)?;
         mem::take(&mut list.get_mut(vm.heap).items).drop_with(vm);
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = list.trace_id() {
+            vm.trace_object_change(id, "list.clear");
+        }
         // Note: contains_refs stays true even if all refs removed, per conservative GC strategy
         Ok(Value::None)
     }
@@ -1178,6 +1225,10 @@ impl<'heap> PyAttrs<'heap> for PyListImpl {
         let items: SmallVec<[_; 2]> = collect_owned_iterable(iterable, vm)?;
 
         list.get_mut(vm.heap).extend_owned(items);
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = list.trace_id() {
+            vm.trace_object_change(id, "list.extend");
+        }
 
         Ok(Value::None)
     }
@@ -1256,6 +1307,10 @@ impl<'heap> PyAttrs<'heap> for PyListImpl {
     fn reverse<'h>(list: &HeapReadMut<'h, List>, args: ArgValues, vm: &mut VM<'h>) -> RunResult<Value> {
         args.check_zero_args("list.reverse", vm.heap)?;
         list.get_mut(vm.heap).items.reverse();
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = list.trace_id() {
+            vm.trace_object_change(id, "list.reverse");
+        }
         Ok(Value::None)
     }
 
@@ -1287,6 +1342,10 @@ impl<'heap> PyAttrs<'heap> for PyListImpl {
         // survives `mem::take`, so it still describes the buffer being swapped
         // back.
         mem::swap(&mut list.get_mut(vm.heap).items, items);
+        #[cfg(feature = "debug-trace")]
+        if let Some(id) = list.trace_id() {
+            vm.trace_object_change(id, "list.sort");
+        }
 
         // Surface any sort error first; otherwise the modification error (if any).
         sort_result?;

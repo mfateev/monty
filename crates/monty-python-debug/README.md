@@ -58,6 +58,33 @@ Synchronous nested calls such as a user `__repr__` invoked by a builtin do not y
 `max_memory` optionally caps allocator-backed memory in the worker; a hard breach ends that worker and loses its session.
 `request_timeout_secs` (60 by default) bounds each request, including compilation, and kills an unresponsive worker.
 `binary_path` selects the matching `monty` executable; without it, the regular client's binary resolver is used.
-The extension suppresses sandbox `print()` output.
+The extension suppresses sandbox `print()` output in ordinary breakpoint sessions.
 The interpreter and its stopped state remain in the worker process.
 Use each session on the thread that created it; several sessions can coexist there.
+
+## Record a state-change trace
+
+Build a matching trace worker with `cargo build --release -p monty-runtime --features debug-trace --bin monty`.
+Then pass `TraceOptions()` and its path to `DebugSession`:
+
+```python
+from pydantic_monty_debug import DebugSession, TraceOptions
+
+session = DebugSession(
+    "items = []; alias = items; items.append(1)\nitems",
+    trace=TraceOptions(),
+    binary_path="target/release/monty",
+)
+event = session.start()
+page = session.read_trace()
+for change in page["events"]:
+    print(change)
+session.ack_trace(page["last_seq"])
+```
+
+The worker records binding changes, mutations of Monty's list/dict/set/user-object implementations, branch decisions,
+statement and frame boundaries, host suspensions and settlements, and stdout/stderr fragments. Events carry increasing
+sequence numbers and detached tagged values. Read and acknowledge after each debugger event; the same trace remains
+available while a host call is paused and after completion. The Python reference describes [page retry and budget
+rules](../../docs/api/python/debugger.md#trace-options-and-pages). A normal worker build has no trace hooks or trace
+object fields.

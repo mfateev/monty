@@ -175,6 +175,10 @@ impl<'h> HeapReadMut<'h, Instance> {
                 let class_id = value.into_ref_id().expect("matched a reference");
                 let previous = mem::replace(&mut self.get_mut(vm.heap).class, class_id);
                 Value::Ref(previous).drop_with(vm);
+                #[cfg(feature = "debug-trace")]
+                if let Some(id) = self.trace_id() {
+                    vm.trace_object_change(id, "instance.class_set");
+                }
                 Ok(())
             }
             other => {
@@ -402,6 +406,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Instance> {
             defer_drop!(object, vm);
             let result = descriptor::mutate(member, object, Some(value), vm)?.require_synchronous(vm)?;
             result.drop_with(vm);
+            #[cfg(feature = "debug-trace")]
+            vm.trace_gap("descriptor_assignment_effect", Some(self.id()));
             return Ok(());
         }
         let mut value_guard = DropGuard::new(value, vm);

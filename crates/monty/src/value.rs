@@ -771,7 +771,17 @@ impl<'h> PyTrait<'h> for Value {
 
     fn py_setitem(&mut self, key: Self, value: Self, vm: &mut VM<'_>) -> RunResult<()> {
         if let Self::Ref(id) = self {
-            PyValue::from_heap(*id, vm.heap).py_setitem(key, value, vm)
+            let result = PyValue::from_heap(*id, vm.heap).py_setitem(key, value, vm);
+            #[cfg(feature = "debug-trace")]
+            if result.is_ok()
+                && !matches!(
+                    vm.heap.get(*id),
+                    HeapData::List(_) | HeapData::Dict(_) | HeapData::Set(_)
+                )
+            {
+                vm.trace_gap("item_assignment_unknown_mutation", Some(*id));
+            }
+            result
         } else {
             key.drop_with(vm);
             value.drop_with(vm);
@@ -780,7 +790,18 @@ impl<'h> PyTrait<'h> for Value {
     }
 
     fn py_delitem(&self, key: Self, vm: &mut VM<'_>) -> RunResult<()> {
-        self.py_value(vm).py_delitem(key, vm)
+        let result = self.py_value(vm).py_delitem(key, vm);
+        #[cfg(feature = "debug-trace")]
+        if result.is_ok()
+            && let Self::Ref(id) = self
+            && !matches!(
+                vm.heap.get(*id),
+                HeapData::List(_) | HeapData::Dict(_) | HeapData::Set(_)
+            )
+        {
+            vm.trace_gap("item_deletion_unknown_mutation", Some(*id));
+        }
+        result
     }
 
     fn py_is_iterator(&self, vm: &VM<'_>) -> bool {
@@ -1389,7 +1410,12 @@ impl Value {
     /// Sets an attribute, consuming `value` on both success and error.
     pub fn py_set_attr<'h>(&self, name: &PyStr<'h>, value: Self, vm: &mut VM<'h>) -> RunResult<()> {
         if let Self::Ref(heap_id) = self {
-            PyValue::from_heap(*heap_id, vm.heap).py_set_attr(name, value, vm)
+            let result = PyValue::from_heap(*heap_id, vm.heap).py_set_attr(name, value, vm);
+            #[cfg(feature = "debug-trace")]
+            if result.is_ok() && !matches!(vm.heap.get(*heap_id), HeapData::Instance(_) | HeapData::Class(_)) {
+                vm.trace_gap("attribute_assignment_unknown_mutation", Some(*heap_id));
+            }
+            result
         } else {
             value.drop_with(vm);
             let is_readonly = match self {

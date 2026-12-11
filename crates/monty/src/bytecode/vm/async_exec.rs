@@ -1101,6 +1101,14 @@ impl<'h> VM<'h> {
             .suspended_frames
             .drain(..)
             .map(|f| SerializedTaskFrame {
+                #[cfg(feature = "debug-trace")]
+                trace_frame_id: f.trace_frame_id,
+                #[cfg(feature = "debug-trace")]
+                trace_entered: f.trace_entered,
+                #[cfg(feature = "debug-trace")]
+                trace_ended: f.trace_ended,
+                #[cfg(feature = "debug-trace")]
+                trace_statements: f.trace_statements.clone(),
                 function_id: f.function_id,
                 ip: f.ip,
                 stack_base: f.stack_base(),
@@ -1117,6 +1125,14 @@ impl<'h> VM<'h> {
         // The namespace moves across so the frame left behind releases nothing.
         let current = &mut self.current_frame;
         frames.push(SerializedTaskFrame {
+            #[cfg(feature = "debug-trace")]
+            trace_frame_id: current.trace_frame_id,
+            #[cfg(feature = "debug-trace")]
+            trace_entered: current.trace_entered,
+            #[cfg(feature = "debug-trace")]
+            trace_ended: current.trace_ended,
+            #[cfg(feature = "debug-trace")]
+            trace_statements: mem::take(&mut current.trace_statements),
             function_id: current.function_id,
             ip: current.ip,
             stack_base: current.stack_base(),
@@ -1213,6 +1229,14 @@ impl<'h> VM<'h> {
                 .map(|sf| {
                     let code = frame_code(self.interns, self.module_code, sf.function_id);
                     CallFrame {
+                        #[cfg(feature = "debug-trace")]
+                        trace_frame_id: sf.trace_frame_id,
+                        #[cfg(feature = "debug-trace")]
+                        trace_entered: sf.trace_entered,
+                        #[cfg(feature = "debug-trace")]
+                        trace_ended: sf.trace_ended,
+                        #[cfg(feature = "debug-trace")]
+                        trace_statements: sf.trace_statements,
                         code,
                         bytecode: code.bytecode(),
                         ip: sf.ip,
