@@ -153,6 +153,12 @@ The built-in `errno` module provides 134 Linux error-number names and the `error
 Its constants and aliases are identical on Linux, macOS, and Windows; importing it requires no host handler.
 The reverse mappings follow CPython on Linux, including `EDEADLOCK` for 35 and `ENOTSUP` for 95.
 
+For a read-only check on a disposable suspension, use `ReplResolveFutures::resume_read_only`.
+Writes to existing objects or globals raise an uncatchable runtime error with a Python traceback.
+New objects remain writable.
+The guard ends at the next suspension or completion.
+Discard the copy after a violation because the offending instruction may have changed it.
+
 ## Other pieces
 
 - `MontyRepl` — a REPL-style interface: feed code snippet by snippet with state persisting between snippets.

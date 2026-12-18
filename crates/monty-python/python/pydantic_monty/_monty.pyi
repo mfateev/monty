@@ -1736,9 +1736,15 @@ class FutureSnapshot:
     def trace_context(self) -> Context:
         """As `FunctionSnapshot.trace_context`, for this future-resolution suspension."""
 
-    def resume(self, results: dict[int, ExternalSettledResult]) -> SyncSnapshot:
+    def resume(self, results: dict[int, ExternalSettledResult], *, read_only: bool = False) -> SyncSnapshot:
         """Resume with settled results for one or more pending futures (by
-        `call_id`); a future cannot resolve to another `future`."""
+        `call_id`); a future cannot resolve to another `future`.
+
+        With `read_only=True`, a write to pre-existing Python state raises
+        `MontyRuntimeError` with the offending traceback. New objects are writable.
+        The guard ends at the next worker suspension. Use a disposable copy of
+        a dump since a failed turn does not roll back its writes.
+        """
 
     def resume_auto(self) -> NoReturn:
         """Always raises `RuntimeError`: a sync session cannot drive coroutine
@@ -1828,7 +1834,7 @@ class AsyncFutureSnapshot:
     def trace_context(self) -> Context:
         """As `FunctionSnapshot.trace_context`; returns a context, not an awaitable."""
 
-    async def resume(self, results: dict[int, ExternalSettledResult]) -> AsyncSnapshot: ...
+    async def resume(self, results: dict[int, ExternalSettledResult], *, read_only: bool = False) -> AsyncSnapshot: ...
     async def resume_auto(self) -> AsyncSnapshot:
         """Wait for one or more coroutine externals spawned by earlier
         `resume_auto` calls to settle, deliver them, and return the next

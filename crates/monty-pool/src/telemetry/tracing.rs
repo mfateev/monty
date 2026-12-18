@@ -253,6 +253,7 @@ impl Recorder {
                 pb::client_request::Kind::ResumeCall(_)
                     | pb::client_request::Kind::ResumeNameLookup(_)
                     | pb::client_request::Kind::ResumeFutures(_)
+                    | pb::client_request::Kind::ResumeFuturesReadOnly(_)
                     | pb::client_request::Kind::AbortFeed(_)
             )
         );
@@ -354,7 +355,7 @@ impl Recorder {
                 self.streamed_arg_bytes = 0;
                 self.close_pending("aborted_with", &result, cut);
             }
-            Some(pb::client_request::Kind::ResumeFutures(r)) => {
+            Some(pb::client_request::Kind::ResumeFutures(r) | pb::client_request::Kind::ResumeFuturesReadOnly(r)) => {
                 // a streamed call's result closes its own span
                 let results: Vec<&pb::FutureResult> = r
                     .results

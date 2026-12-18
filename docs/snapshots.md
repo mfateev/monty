@@ -89,6 +89,18 @@ Both call and lookup snapshots carry `objectId`, the `ClassInstance.id` or `Clas
 or `null` for plain host calls and name lookups.
 It is a wrapper UUID, not a memory address; routing uses the session's instance store, but the UUID can be reused across sessions.
 
+### Checking for writes during a resume
+
+Use `resume(results, read_only=True)` on a sync or async future snapshot loaded into a disposable session.
+The guard covers existing Python objects and global bindings until the next suspension or completion.
+Local variables and newly allocated objects remain writable.
+An alias to an existing object stays protected, even inside a new collection.
+A write raises [`MontyRuntimeError`][pydantic_monty.MontyRuntimeError] with the offending Python traceback.
+Sandbox code cannot catch the violation.
+The worker reports the write at an instruction boundary, so discard the copy after a violation.
+The next host call suspends even when streaming is enabled.
+The host still controls external effects and must decide whether to answer a call.
+
 ### Where execution stopped
 
 Every snapshot carries `position`, a [`SourceRange`][pydantic_monty.SourceRange] locating the expression that

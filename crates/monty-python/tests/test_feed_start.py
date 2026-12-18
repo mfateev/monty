@@ -1008,3 +1008,84 @@ async def test_async_future_snapshot_resume_auto_claims_once(competing_auto: boo
             assert result.output == snapshot([10, 20])
             assert sorted(calls) == snapshot([1, 2])
             assert await session.feed_run('1 + 1') == snapshot(2)
+
+
+@pytest.mark.parametrize(
+    'write',
+    [
+        'alias.append(2)',
+        'alias[0] = 5',
+        'del state["items"]',
+        'state.update(other=1)',
+        'flags.add(1)',
+        'item.value = 2',
+        'del item.value',
+        'global marker; marker = 2',
+        'global marker; del marker',
+        'nonlocal count; count += 1',
+    ],
+)
+def test_read_only_resume_reports_nested_write(session: MontySession, write: str):
+    code = f"""class Item:
+    def __init__(self):
+        self.value = 1
+item = Item()
+marker = 1
+state = {{"items": [1]}}
+flags = set()
+async def main():
+    count = 0
+    def change():
+        alias = state["items"]
+        {write}
+    await go()
+    try:
+        change()
+    except BaseException:
+        pass
+await main()"""
+    call = session.feed_start(code)
+    assert isinstance(call, FunctionSnapshot)
+    pending = call.resume({'future': ...})
+    assert isinstance(pending, FutureSnapshot)
+    with pytest.raises(MontyRuntimeError, match='ReadOnlyViolation') as exc:
+        pending.resume({call.call_id: {'return_value': None}}, read_only=True)
+    frames = exc.value.traceback()
+    assert [(f.function_name, f.line) for f in frames[-2:]] == snapshot([('main', 15), ('change', 12)])
+    assert frames[-1].source_line == f'        {write}'
+
+
+def test_read_only_resume_allows_new_objects_and_ends_at_suspension(session: MontySession):
+    call = session.feed_start("""state = [1]
+async def main():
+    temp = [1]
+    del temp
+    value = await go()
+    local = list(state)
+    local.append(2)
+    value['items'] = local
+    reply(value)
+    state.append(3)
+    return state
+await main()""")
+    assert isinstance(call, FunctionSnapshot)
+    pending = call.resume({'future': ...})
+    assert isinstance(pending, FutureSnapshot)
+    reply = pending.resume({call.call_id: {'return_value': {}}}, read_only=True)
+    assert isinstance(reply, FunctionSnapshot)
+    assert reply.args == snapshot(({'items': [1, 2]},))
+    done = reply.resume({'return_value': None})
+    assert isinstance(done, MontyComplete)
+    assert done.output == snapshot([1, 3])
+
+
+async def test_async_read_only_resume():
+    async with AsyncMonty() as pool:
+        async with pool.checkout() as session:
+            call = await session.feed_start('state = []\nawait go()\nstate.append(1)')
+            assert isinstance(call, AsyncFunctionSnapshot)
+            pending = await call.resume({'future': ...})
+            assert isinstance(pending, AsyncFutureSnapshot)
+            with pytest.raises(MontyRuntimeError, match='ReadOnlyViolation') as exc:
+                await pending.resume({call.call_id: {'return_value': None}}, read_only=True)
+            assert exc.value.traceback()[-1].line == snapshot(3)

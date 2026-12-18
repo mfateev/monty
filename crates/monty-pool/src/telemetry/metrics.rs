@@ -562,7 +562,7 @@ impl TurnMetrics {
                 };
                 self.close_suspension(outcome);
             }
-            Some(pb::client_request::Kind::ResumeFutures(r)) => {
+            Some(pb::client_request::Kind::ResumeFutures(r) | pb::client_request::Kind::ResumeFuturesReadOnly(r)) => {
                 let outcome = match (&self.pending, r.results.as_slice()) {
                     (
                         Some(Suspension {

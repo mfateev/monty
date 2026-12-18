@@ -111,6 +111,9 @@ pub(crate) enum CcColor {
 /// for their lifetime, see the safety notes in `HeapRead::get` for how that is guaranteed.
 pub(crate) struct HeapReader<'a> {
     pub(crate) heap: &'a mut Heap,
+    // Scoped to this VM turn. Neither this guard nor allocation epochs are dumped.
+    read_only: bool,
+    pub(crate) read_only_violation: bool,
     tracker: &'a ResourceTracker,
     /// Makes the lifetime `'a` invariant.
     phantom: PhantomData<fn(&'a ()) -> &'a ()>,
@@ -136,6 +139,8 @@ impl HeapReader<'_> {
         f(
             &mut HeapReader {
                 heap: &mut *heap,
+                read_only: false,
+                read_only_violation: false,
                 tracker,
                 phantom: PhantomData,
             },
@@ -145,6 +150,24 @@ impl HeapReader<'_> {
 }
 
 impl<'a> HeapReader<'a> {
+    /// Mark the allocation boundary once, including for slots recycled this turn.
+    pub(crate) fn begin_read_only(&mut self) {
+        if self.heap.epoch == u32::MAX {
+            for i in 0..self.heap.entries.len() {
+                if let Some(mut slot) = self.heap.entries.entry(HeapId(i)) {
+                    slot.get_mut().epoch = 0;
+                }
+            }
+            self.heap.epoch = 0;
+        }
+        self.heap.epoch += 1;
+        self.read_only = true;
+    }
+
+    pub(crate) fn record_global_write(&mut self) {
+        self.read_only_violation |= self.read_only;
+    }
+
     /// Decrements the reference count and frees the value (plus children) once it hits zero.
     ///
     /// This is the low-level release operation for an owned raw `HeapId`. Ordinary
@@ -350,6 +373,7 @@ impl<'a> HeapReader<'a> {
             inner: HeapReadMut {
                 #[cfg(feature = "debug-trace")]
                 trace_id: None,
+                protected: false,
                 read: HeapRead {
                     value: NonNull::from(value),
                     borrow: PhantomData,
@@ -606,6 +630,7 @@ pub struct HeapRead<'a, T: ?Sized> {
 /// extraction or cloning API: replacing this capability could detach its pointer
 /// from the source lifetime or reader count held by its owner.
 pub struct HeapReadMut<'a, T: ?Sized> {
+    protected: bool,
     read: HeapRead<'a, T>,
     #[cfg(feature = "debug-trace")]
     trace_id: Option<HeapId>,
@@ -667,7 +692,15 @@ impl<'a, T: ?Sized> HeapReadMut<'a, T> {
         self.trace_id
     }
     /// Exclusively borrows the payload, not the capability; aliases share the reader lock.
-    pub fn get_mut<'r>(&'r self, _: &'r mut HeapReader<'a>) -> &'r mut T {
+    pub fn get_mut<'r>(&'r self, reader: &'r mut HeapReader<'a>) -> &'r mut T {
+        // The VM reports this at the instruction boundary, before Python can
+        // execute another instruction or catch an exception from this one.
+        reader.read_only_violation |= self.protected;
+        self.get_mut_for_scheduler(reader)
+    }
+
+    /// Internal task/future bookkeeping must progress even in a read-only turn.
+    pub(crate) fn get_mut_for_scheduler<'r>(&'r self, _: &'r mut HeapReader<'a>) -> &'r mut T {
         let mut value = self.read.value;
         // SAFETY: the owner guarantees a writable, live pointee. The mutable reader
         // borrow excludes all other payload access until this reference expires.
@@ -685,6 +718,7 @@ impl<'a, T: ?Sized> HeapReadMut<'a, T> {
             inner: HeapReadMut {
                 #[cfg(feature = "debug-trace")]
                 trace_id: self.trace_id,
+                protected: self.protected,
                 read: HeapRead {
                     // SAFETY: caller guarantees offset points to a valid field of type U within T
                     value: unsafe { self.read.value.byte_add(offset) }.cast(),
@@ -911,6 +945,7 @@ impl<'a> HeapPtr<'a> {
             base: *mut HeapData,
             field: &T,
             readers: NonNull<Cell<usize>>,
+            protected: bool,
         ) -> HeapObjectRead<'a, T> {
             let base_addr = base as usize;
             let field_addr = ptr::from_ref(field) as usize;
@@ -921,6 +956,7 @@ impl<'a> HeapPtr<'a> {
                 read: HeapReadMut {
                     #[cfg(feature = "debug-trace")]
                     trace_id: Some(id),
+                    protected,
                     read: HeapRead {
                         // SAFETY: The pointer is derived from the UnsafeCell's `*mut` via byte
                         // offset, preserving the `SharedReadWrite` permission. No reference retag
@@ -949,6 +985,7 @@ impl<'a> HeapPtr<'a> {
             base: *mut HeapData,
             boxed: &Box<T>,
             readers: NonNull<Cell<usize>>,
+            protected: bool,
         ) -> HeapObjectRead<'a, T> {
             let base_addr = base as usize;
             let field_addr = ptr::from_ref(boxed) as usize;
@@ -966,6 +1003,7 @@ impl<'a> HeapPtr<'a> {
                 read: HeapReadMut {
                     #[cfg(feature = "debug-trace")]
                     trace_id: Some(id),
+                    protected,
                     read: HeapRead {
                         value,
                         borrow: PhantomData,
@@ -975,11 +1013,11 @@ impl<'a> HeapPtr<'a> {
         }
 
         macro_rules! heap_read_value {
-            (inline $id:expr, $base:expr, $value:expr, $readers:expr) => {
-                heap_read($id, $base, $value, $readers)
+            (inline $id:expr, $base:expr, $value:expr, $readers:expr, $protected:expr) => {
+                heap_read($id, $base, $value, $readers, $protected)
             };
-            (boxed $id:expr, $base:expr, $value:expr, $readers:expr) => {
-                heap_read_boxed($id, $base, $value, $readers)
+            (boxed $id:expr, $base:expr, $value:expr, $readers:expr, $protected:expr) => {
+                heap_read_boxed($id, $base, $value, $readers, $protected)
             };
         }
 
@@ -1000,7 +1038,7 @@ impl<'a> HeapPtr<'a> {
                 match unsafe { &*base } {
                     $(
                         HeapData::$variant(value) => HeapReadOutput::$variant(
-                            heap_read_value!($storage id, base, value, readers)
+                            heap_read_value!($storage id, base, value, readers, reader.read_only && entry.epoch != reader.epoch)
                         ),
                     )*
                 }
@@ -1034,6 +1072,8 @@ impl<'a> HeapPtr<'a> {
 /// collector's `mark_gray`/`scan`/`scan_black`).
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct HeapEntry {
+    #[serde(skip)]
+    epoch: u32,
     #[serde(rename = "R")]
     refcount: Cell<usize>,
     /// Number of active `HeapRead` pointers into this entry's data.
@@ -1120,6 +1160,7 @@ impl<'de> serde::Deserialize<'de> for UnsafeHeapData {
 /// The execution state owns the resource tracker separately from the arena.
 #[derive(Debug)]
 pub(crate) struct Heap {
+    epoch: u32,
     /// Paged storage for heap entries with integrated free list.
     entries: StableHeap<HeapEntry>,
     /// Number of entries currently flagged [`Purple`](CcColor::Purple) — i.e.,
@@ -1261,6 +1302,7 @@ impl<'de> serde::Deserialize<'de> for TrackedHeap {
         Ok(Self {
             tracker: fields.tracker,
             heap: Heap {
+                epoch: 0,
                 entries,
                 purple_count: fields.purple_count,
                 allocations_since_gc: Cell::new(fields.allocations_since_gc),
@@ -1376,6 +1418,7 @@ impl Heap {
     /// Creates an arena with capacity for the expected globals.
     pub fn new(capacity: usize) -> Self {
         let this = Self {
+            epoch: 0,
             entries: StableHeap::with_capacity(capacity),
             purple_count: 0,
             allocations_since_gc: Cell::new(0),
@@ -1395,6 +1438,7 @@ impl Heap {
         // rooting for it (a debug_assert in `dec_ref` enforces the invariant).
         let empty_tuple = HeapData::Tuple(Tuple::default());
         let new_entry = HeapEntry {
+            epoch: 0,
             refcount: Cell::new(1),
             readers: Cell::new(0),
             data: UnsafeHeapData(UnsafeCell::new(empty_tuple)),
@@ -1457,6 +1501,7 @@ impl Heap {
         }
 
         HeapEntry {
+            epoch: self.epoch,
             refcount: Cell::new(1),
             readers: Cell::new(0),
             data: UnsafeHeapData(UnsafeCell::new(data)),

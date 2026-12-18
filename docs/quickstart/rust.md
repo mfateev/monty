@@ -124,6 +124,11 @@ It returns a [`TurnEvent`](../api/rust/monty-pool.md#turnevent):
 Every suspension variant also carries `position`, a `SourceRange` locating the suspending expression: the call, the
 name, or the `await` the main task is blocked on.
 
+For a disposable session at `ResolveFutures`, call `checkout.resume_futures_with_options(results, on_print, true)`.
+The in-process REPL equivalent is `ReplResolveFutures::resume_read_only`.
+Both report writes to existing Python objects or global bindings with a traceback until the next suspension or completion.
+Discard the copy after a violation because the offending instruction may have changed it.
+
 With [`PoolConfig::stream_async_calls`](../api/rust/monty-pool.md#poolconfig) (on by default for remote pools, off by
 default for subprocess pools) and a handler passed to
 [`Checkout::set_streamed_call_handler`](../api/rust/monty-pool.md#checkout), calls to async host functions that the

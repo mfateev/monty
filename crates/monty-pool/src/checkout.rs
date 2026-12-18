@@ -772,6 +772,7 @@ fn is_execution_turn(request: &pb::ClientRequest) -> bool {
                 | pb::client_request::Kind::ResumeCall(_)
                 | pb::client_request::Kind::ResumeNameLookup(_)
                 | pb::client_request::Kind::ResumeFutures(_)
+                | pb::client_request::Kind::ResumeFuturesReadOnly(_)
         )
     )
 }
@@ -1410,7 +1411,23 @@ impl Checkout {
         results: Vec<(u32, ResumeValue)>,
         on_print: OnPrint<'_>,
     ) -> Result<TurnEvent, PoolError> {
+        self.resume_futures_with_options(results, on_print, false).await
+    }
+
+    /// Like [Self::resume_futures], optionally guarding existing state for one
+    /// worker turn. Read-only mode requires a real futures suspension.
+    pub async fn resume_futures_with_options(
+        &mut self,
+        results: Vec<(u32, ResumeValue)>,
+        on_print: OnPrint<'_>,
+        read_only: bool,
+    ) -> Result<TurnEvent, PoolError> {
         self.ensure_ready()?;
+        if read_only && !matches!(self.pending, Some(Pending::Futures { .. })) {
+            return Err(PoolError::Protocol(
+                "read-only resume requires suspended futures".into(),
+            ));
+        }
         match &self.pending {
             Some(Pending::Call {
                 call_id,
@@ -1444,9 +1461,12 @@ impl Checkout {
                 Ok((call_id, result))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let request = request(pb::client_request::Kind::ResumeFutures(future_results_to_proto(
-            results,
-        )));
+        let results = future_results_to_proto(results);
+        let request = request(if read_only {
+            pb::client_request::Kind::ResumeFuturesReadOnly(results)
+        } else {
+            pb::client_request::Kind::ResumeFutures(results)
+        });
         // `pending` left set — see the comment in [`Self::resume`]
         self.expect_turn(&request, on_print).await
     }

@@ -768,7 +768,7 @@ pub struct ClientRequest {
     >,
     #[prost(
         oneof = "client_request::Kind",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"
     )]
     pub kind: ::core::option::Option<client_request::Kind>,
 }
@@ -801,6 +801,9 @@ pub mod client_request {
         AbortFeed(super::AbortFeed),
         #[prost(message, tag = "12")]
         Pong(super::Pong),
+        /// Guard existing Python state for one turn. Older workers reject this arm.
+        #[prost(message, tag = "13")]
+        ResumeFuturesReadOnly(super::ResumeFutures),
     }
 }
 /// Configures the REPL session this worker will serve until `Reset`, sent once

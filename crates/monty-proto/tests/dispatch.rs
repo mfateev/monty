@@ -1275,6 +1275,31 @@ fn gathered_async_calls_take_one_round_trip() {
     assert_eq!(expect_complete(event), MontyObject::list(vec![MontyObject::int(7); 20]));
 }
 
+#[test]
+fn read_only_resume_stops_before_streaming_the_next_call() {
+    let mut worker = Worker::default();
+    create_repl(&mut worker);
+    let events = feed_inputs(
+        &mut worker,
+        "import asyncio\nawait asyncio.gather(f(1))\nawait asyncio.gather(f(2))",
+        vec![("f", MontyObject::async_function("f", None))],
+    );
+    let Some(pb::worker_event::Kind::ResolveFutures(resolve)) = events.last() else {
+        panic!("expected the feed to block on its futures, got {events:?}")
+    };
+    let reply = future_reply(
+        resolve.pending_call_ids[0],
+        pb::ext_function_result::Kind::ReturnValue(0),
+    );
+    let request = frame_request(pb::client_request::Kind::ResumeFuturesReadOnly(resume_futures(
+        vec![reply],
+        MontyObject::int(7),
+    )));
+    let (bytes, _) = dispatch_frame(&mut worker, &request);
+    let (_, event) = split_turn(&bytes);
+    assert!(matches!(event, pb::worker_event::Kind::FunctionCall(_)));
+}
+
 /// A client that did not ask for `StreamedCalls` gets the suspension it understands.
 #[test]
 fn async_calls_suspend_without_accepting_streamed_calls() {

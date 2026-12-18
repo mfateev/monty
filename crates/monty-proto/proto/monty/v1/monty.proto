@@ -632,6 +632,8 @@ message ClientRequest {
     Shutdown shutdown = 10;
     AbortFeed abort_feed = 11;
     Pong pong = 12;
+    // Guard existing Python state for one turn. Older workers reject this arm.
+    ResumeFutures resume_futures_read_only = 13;
   }
 
   // W3C `traceparent` identifying the caller's span, so a worker that exports

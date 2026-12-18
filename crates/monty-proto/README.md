@@ -175,6 +175,12 @@ The worker registers the call's future itself, sends the call in a `StreamedCall
 `StreamedCalls`, like `Print`, does not end the turn, and every started call is sent before the turn-ending event that
 follows it, so a `ResolveFutures` only names calls the client has received.
 The client settles them through the usual `ResolveFutures` / `ResumeFutures` exchange.
+
+`ResumeFuturesReadOnly` accepts the same body after `ResolveFutures` and guards existing Python state for one resume.
+A separate request arm ensures an older worker cannot silently ignore the guard.
+The worker suspends at the next host call even if the session accepts streamed calls.
+A write violation ends the feed with a runtime error and traceback.
+Use a disposable session because writes are detected without rollback.
 Without the flag the worker suspends with `FunctionCall` as before, which keeps an older client, or a relay forwarding
 for one, from seeing an event tag it does not know.
 Older workers ignore the flag, so it needs no protocol version change; a relay that cannot forward `StreamedCalls`

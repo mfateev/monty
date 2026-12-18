@@ -1692,6 +1692,9 @@ impl<'h> VM<'h> {
         let mut countdown = CHECK_INTERVAL;
 
         loop {
+            if self.heap.read_only_violation {
+                return Err(self.read_only_error());
+            }
             // This branch is absent from ordinary runs. A debug run stops before
             // the first instruction on a selected source line.
             if !self.env.debug_breakpoints.is_empty()
@@ -3420,6 +3423,7 @@ impl<'h> VM<'h> {
 
     /// Binds `value` at a global slot, releasing what the slot held.
     fn set_global_slot(&mut self, slot: u16, value: Value) {
+        self.heap.record_global_write();
         let old_value = mem::replace(&mut self.globals[slot as usize], value);
         #[cfg(feature = "debug-trace")]
         if let Some(name_id) = self.global_name(slot) {
@@ -3441,6 +3445,7 @@ impl<'h> VM<'h> {
             let name = self.global_name(slot);
             return Err(self.name_error(slot, name));
         }
+        self.heap.record_global_write();
         let old_value = mem::replace(&mut self.globals[slot as usize], Value::Undefined);
         #[cfg(feature = "debug-trace")]
         if let Some(name_id) = self.global_name(slot) {

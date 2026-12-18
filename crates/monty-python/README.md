@@ -152,6 +152,14 @@ if __name__ == '__main__':
     asyncio.run(main())
 ```
 
+## Checking for writes
+
+On a disposable copy, call `FutureSnapshot.resume(results, read_only=True)` or await the async equivalent.
+A write to pre-existing state raises `MontyRuntimeError` with the sandbox traceback.
+Objects allocated during this turn remain writable.
+The guard ends at the next suspension or completion.
+Discard the copy after a violation because the offending instruction may have changed it.
+
 ## Where a snapshot stopped
 
 Every snapshot exposes `position`, a `SourceRange` with `filename`, `start` and `end` locating the suspending

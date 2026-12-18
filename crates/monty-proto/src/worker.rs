@@ -389,7 +389,8 @@ impl Worker {
             ),
             pb::client_request::Kind::ResumeCall(resume) => self.handle_resume_call(resume, sink),
             pb::client_request::Kind::ResumeNameLookup(resume) => self.handle_resume_name_lookup(resume, sink),
-            pb::client_request::Kind::ResumeFutures(resume) => self.handle_resume_futures(resume, sink),
+            pb::client_request::Kind::ResumeFutures(resume) => self.handle_resume_futures(resume, sink, false),
+            pb::client_request::Kind::ResumeFuturesReadOnly(resume) => self.handle_resume_futures(resume, sink, true),
             pb::client_request::Kind::AbortFeed(abort) => self.handle_abort_feed(abort, sink),
             pb::client_request::Kind::Dump(_) => self.handle_dump(),
             pb::client_request::Kind::Load(load) => self.handle_load(&load),
@@ -1175,7 +1176,12 @@ impl Worker {
 
     /// Delivers settled futures to a `ResolveFutures` suspension, or one
     /// settled coroutine to the function call that allowed an eager reply.
-    fn handle_resume_futures(&mut self, resume: pb::ResumeFutures, sink: &mut dyn EventSink) -> pb::WorkerEvent {
+    fn handle_resume_futures(
+        &mut self,
+        resume: pb::ResumeFutures,
+        sink: &mut dyn EventSink,
+        read_only: bool,
+    ) -> pb::WorkerEvent {
         let results = match future_results_from_proto(resume.results, resume.values) {
             Ok(results) => results,
             Err(err) => return protocol_violation(&format!("invalid results: {err}")),
@@ -1184,6 +1190,9 @@ impl Worker {
         let SessionState::Suspended(progress) = &self.state else {
             return protocol_violation("ResumeFutures without suspended futures");
         };
+        if read_only && !matches!(progress.as_ref(), ReplProgress::ResolveFutures(_)) {
+            return protocol_violation("read-only resume requires suspended futures");
+        }
         let reply = match progress.as_ref() {
             ReplProgress::FunctionCall(call) if call.allow_eager_await => match eager_result(results, call.call_id) {
                 Ok(result) => FuturesReply::Eager(result),
@@ -1208,11 +1217,21 @@ impl Worker {
                 call.resume_eager(result, PrintWriter::Callback(&mut print))
             }
             (ReplProgress::ResolveFutures(state), FuturesReply::Batch(results)) => {
-                state.resume(results, PrintWriter::Callback(&mut print))
+                if read_only {
+                    state.resume_read_only(results, PrintWriter::Callback(&mut print))
+                } else {
+                    state.resume(results, PrintWriter::Callback(&mut print))
+                }
             }
             _ => unreachable!("reply shaped by the suspension above"),
         };
-        let event = self.drive(outcome, &mut print);
+        // A streamed call would implicitly resume without the read guard.
+        // Surface the first suspension to the host even on a streaming session.
+        let event = if read_only {
+            self.finish_turn(outcome)
+        } else {
+            self.drive(outcome, &mut print)
+        };
         print.drain();
         event
     }
@@ -1384,6 +1403,10 @@ impl Worker {
             self.calls_streamed += 1;
             result = start_call(call, print);
         };
+        self.finish_turn(result)
+    }
+
+    fn finish_turn(&mut self, result: Result<ReplProgress, Box<ReplStartError>>) -> pb::WorkerEvent {
         match result {
             Ok(ReplProgress::Complete { repl, value }) => {
                 if let Some(state) = &mut self.type_check

@@ -89,6 +89,11 @@ Its `os_policy` sets the clock, timezone, initial random state and sleep policy 
 `CallHost` delegates calls to the caller's OS handler through `TurnEvent::OsCall`.
 Every suspension variant of `TurnEvent` carries `position`, a `SourceRange` locating the suspending expression.
 
+For a disposable copy suspended at `ResolveFutures`, use `Checkout::resume_futures_with_options(results, on_print, true)`
+to report writes to existing state with a traceback.
+The next host call suspends even when streaming is enabled.
+Discard the copy after a violation because the worker does not roll back the offending instruction.
+
 With `PoolConfig::stream_async_calls` (on for `PoolConfig::remote`, off for `PoolConfig::subprocess`) and a handler
 passed to `Checkout::set_streamed_call_handler`, calls to async host functions (a `MontyObject::async_function` value,
 or a name given to `Checkout::set_async_functions`) that the sandbox does not await at once do not suspend: the worker

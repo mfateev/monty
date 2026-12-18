@@ -1098,10 +1098,15 @@ impl PyFutureSnapshot {
         self.0.pending_call_ids.clone()
     }
 
-    fn resume(&self, py: Python<'_>, results: &Bound<'_, PyDict>) -> PyResult<Py<PyAny>> {
+    #[pyo3(signature = (results, *, read_only=false))]
+    fn resume(&self, py: Python<'_>, results: &Bound<'_, PyDict>, read_only: bool) -> PyResult<Py<PyAny>> {
         let resolved = self.0.resume_values(py, results)?;
         let ctx = self.0.snapshot.claim(py)?;
-        drive_sync(py, ctx, turn_fn(move |c, p| Box::pin(c.resume_futures(resolved, p))))
+        drive_sync(
+            py,
+            ctx,
+            turn_fn(move |c, p| Box::pin(c.resume_futures_with_options(resolved, p, read_only))),
+        )
     }
 
     /// Sync sessions have no event loop to drive coroutine externals, so this
@@ -1148,11 +1153,21 @@ impl PyAsyncFutureSnapshot {
         self.0.pending_call_ids.clone()
     }
 
-    fn resume<'py>(slf: Py<Self>, py: Python<'py>, results: &Bound<'_, PyDict>) -> PyResult<Bound<'py, PyAny>> {
+    #[pyo3(signature = (results, *, read_only=false))]
+    fn resume<'py>(
+        slf: Py<Self>,
+        py: Python<'py>,
+        results: &Bound<'_, PyDict>,
+        read_only: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let resolved = slf.get().0.resume_values(py, results)?;
         future_into_py(py, async move {
             let ctx = Python::attach(|py| slf.get().0.snapshot.claim(py))?;
-            drive_async(ctx, turn_fn(move |c, p| Box::pin(c.resume_futures(resolved, p)))).await
+            drive_async(
+                ctx,
+                turn_fn(move |c, p| Box::pin(c.resume_futures_with_options(resolved, p, read_only))),
+            )
+            .await
         })
     }
 

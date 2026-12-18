@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write};
 
-use monty_types::ResourceError;
+use monty_types::{MontyException, ResourceError};
 
 use super::VM;
 use crate::{
@@ -452,8 +452,24 @@ impl VM<'_> {
         }
     }
 
+    #[cold]
+    pub(super) fn read_only_error(&mut self) -> RunError {
+        self.heap.read_only_violation = false;
+        let error = RunError::uncatchable(MontyException::runtime_error(
+            "ReadOnlyViolation: cannot modify pre-existing state during a read-only turn".to_string(),
+        ));
+        let error = self.attach_frame_to_error(error);
+        self.unwind_for_traceback(error)
+    }
+
     /// Handles one task's exception, returning to the caller's loop if another task must raise.
     fn handle_exception_step(&mut self, mut error: RunError, raised: Option<Value>) -> ExceptionHandlingResult {
+        if self.heap.read_only_violation {
+            if let Some(value) = raised {
+                value.drop_with(self);
+            }
+            return ExceptionHandlingResult::Unhandled(self.read_only_error());
+        }
         // Ensure exception has initial frame info
         error = self.attach_frame_to_error(error);
 

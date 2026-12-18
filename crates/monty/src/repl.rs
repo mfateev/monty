@@ -1076,6 +1076,27 @@ impl ReplResolveFutures {
         results: Vec<(u32, ExtFunctionResult)>,
         print: PrintWriter<'_>,
     ) -> Result<ReplProgress, Box<ReplStartError>> {
+        self.resume_impl(results, print, false)
+    }
+
+    /// Resolves futures on a disposable snapshot, detecting writes to pre-existing
+    /// Python objects and global bindings until the next suspension or completion.
+    /// A violation is uncatchable in Python. Discard the session after a violation:
+    /// the offending instruction may have changed the copy before it was reported.
+    pub fn resume_read_only(
+        self,
+        results: Vec<(u32, ExtFunctionResult)>,
+        print: PrintWriter<'_>,
+    ) -> Result<ReplProgress, Box<ReplStartError>> {
+        self.resume_impl(results, print, true)
+    }
+
+    fn resume_impl(
+        self,
+        results: Vec<(u32, ExtFunctionResult)>,
+        print: PrintWriter<'_>,
+        read_only: bool,
+    ) -> Result<ReplProgress, Box<ReplStartError>> {
         if let Some((call_id, _)) = results
             .iter()
             .find(|(call_id, _)| !self.pending_call_ids.contains(call_id))
@@ -1091,8 +1112,12 @@ impl ReplResolveFutures {
             }));
         }
 
-        self.snapshot
-            .resume_turn(Turn::New, print, |vm| vm.resume_with_resolved_futures(results))
+        self.snapshot.resume_turn(Turn::New, print, |vm| {
+            if read_only {
+                vm.heap.begin_read_only();
+            }
+            vm.resume_with_resolved_futures(results)
+        })
     }
 }
 

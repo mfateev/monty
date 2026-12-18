@@ -3561,3 +3561,50 @@ fn resume_pending_in_turn_keeps_the_turn_clock() {
         "a new turn should restart the clock: {second:?} >= {first:?}"
     );
 }
+
+#[test]
+fn read_only_resume_guards_old_objects_but_allows_local_writes() {
+    let (repl, _) = init_repl(
+        r"
+state = {'values': []}
+def mutate(items):
+    items.append(42)
+    items.pop()
+async def main():
+    write = await go()
+    fresh = {}
+    fresh['values'] = []
+    try:
+        mutate(state['values'] if write else fresh['values'])
+    except BaseException:
+        return -1
+    return len(state['values'])
+",
+    );
+    let call = repl
+        .feed_start("await main()", vec![], PrintWriter::Stdout)
+        .unwrap()
+        .into_function_call()
+        .unwrap();
+    let id = call.call_id;
+    let pending = call.resume_pending(PrintWriter::Stdout).unwrap();
+    let resume = |write| {
+        round_trip_progress(&pending)
+            .into_resolve_futures()
+            .unwrap()
+            .resume_read_only(
+                vec![(id, ExtFunctionResult::Return(MontyObject::bool(write)))],
+                PrintWriter::Stdout,
+            )
+    };
+    let err = resume(true).unwrap_err().error;
+    assert_eq!(err.exc_type(), ExcType::RuntimeError);
+    let trace = err.to_string();
+    assert!(
+        trace.contains("ReadOnlyViolation") && trace.contains("in main") && trace.contains("in mutate"),
+        "{trace}"
+    );
+    assert!(trace.contains("items.append(42)"), "{trace}");
+    let (_, value) = resume(false).unwrap().into_complete().unwrap();
+    assert_eq!(value, MontyObject::int(0));
+}
