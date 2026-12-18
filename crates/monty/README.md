@@ -11,6 +11,7 @@ Monty runs Python code written by an LLM without the cost, latency and complexit
 This crate runs the interpreter in your own process, so an abort inside it (a stack overflow, an allocator failure) takes your process with it. For untrusted code use [`monty-pool`](https://crates.io/crates/monty-pool), which runs the interpreter in worker subprocesses and replaces one that crashes.
 
 The sandbox has no ambient access to the host: filesystem, environment and network are only reachable through external function calls and mounts that you explicitly provide.
+Sandbox code can collect bounded [stack locations](../../limitations/sys.md#stack-capture) with `sys.capture_stack()` even when no debugger is attached.
 
 This crate is the pure-Rust core. Most users want one of the bindings built on top of it:
 

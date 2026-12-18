@@ -1255,6 +1255,37 @@ impl<'h> VM<'h> {
             .as_u32()
     }
 
+    /// Most recent Python calls in the active task, outermost first. The callee
+    /// holds the caller's CALL offset, even when the caller is suspended at await.
+    pub(crate) fn stack_locations(&self) -> impl Iterator<Item = (&str, &str, u32, u32)> {
+        let callers = &self.suspended_frames;
+        let first = callers.len().saturating_sub(31);
+        callers[first..]
+            .iter()
+            .chain([&self.current_frame])
+            .enumerate()
+            .map(move |(i, frame)| {
+                let offset = if first + i == callers.len() {
+                    self.instruction_ip
+                } else {
+                    let callee = callers.get(first + i + 1).unwrap_or(&self.current_frame);
+                    callee
+                        .call_offset
+                        .map_or_else(|| frame.ip.saturating_sub(1), |ip| ip as usize)
+                };
+                let name = frame.function_id.map_or("<module>", |id| {
+                    self.interns.get_str(self.interns.get_function(id).name.name_id)
+                });
+                let Some(entry) = frame.code.location_for_offset(offset) else {
+                    return ("", name, 0, 0);
+                };
+                let range = entry.range();
+                let filename = self.interns.get_filename(range.filename);
+                let basename = filename.rsplit(['/', '\\']).next().unwrap_or_default();
+                (basename, name, range.start_byte, range.end_byte)
+            })
+    }
+
     pub(crate) fn debug_frames(&self) -> Vec<DebugFrame> {
         self.suspended_frames
             .iter()

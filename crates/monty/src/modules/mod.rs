@@ -300,11 +300,7 @@ pub(crate) enum ModuleFunctions {
     /// See [`gc`] for why it is gated; test-only variants are grouped last.
     #[cfg(feature = "test-hooks")]
     Gc(gc::GcFunctions) = 26,
-    /// `sys` module functions — only present under the `test-hooks` feature.
-    /// Production `sys` is attribute-only; the test feature adds callables
-    /// like `setrecursionlimit` that fixtures use to align behavior with
-    /// CPython. See [`sys`] for the rationale.
-    #[cfg(feature = "test-hooks")]
+    /// Sandbox-safe stack locations and the test-only recursion hook.
     Sys(sys::SysFunctions) = 27,
     Descriptor(DescriptorMethod) = 29,
 }
@@ -342,7 +338,6 @@ impl fmt::Display for ModuleFunctions {
             Self::Io(func) => write!(f, "{func}"),
             #[cfg(feature = "test-hooks")]
             Self::Gc(func) => write!(f, "{func}"),
-            #[cfg(feature = "test-hooks")]
             Self::Sys(func) => write!(f, "{func}"),
         }
     }
@@ -385,7 +380,6 @@ impl ModuleFunctions {
             Self::Io(functions) => _io::call(vm, functions, args),
             #[cfg(feature = "test-hooks")]
             Self::Gc(functions) => gc::call(vm, functions, args).map(CallResult::Value),
-            #[cfg(feature = "test-hooks")]
             Self::Sys(functions) => sys::call(vm, functions, args).map(CallResult::Value),
         }
     }

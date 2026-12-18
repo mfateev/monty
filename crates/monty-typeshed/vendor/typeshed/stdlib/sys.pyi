@@ -10,6 +10,7 @@ stdout: TextIO | MaybeNone
 stderr: TextIO | MaybeNone
 
 argv: list[str]
+def capture_stack() -> list[tuple[str, str, int, int]]: ...
 platform: Literal['monty']
 
 version: str

@@ -112,7 +112,7 @@ The following modules are present:
 | `shlex`         | [modules.md](modules.md#vendored-cpython-modules) |
 | `stat`          | [modules.md](modules.md#vendored-cpython-modules) |
 | `statistics`    | [statistics.md](statistics.md)                    |
-| `sys`           | [sys.md](sys.md)                                  |
+| `sys`           | [sys.md](sys.md), [stack](sys.md#stack-capture)   |
 | `textwrap`      | [modules.md](modules.md#vendored-cpython-modules) |
 | `this`          | [modules.md](modules.md#vendored-cpython-modules) |
 | `time`          | [time.md](time.md)                                |

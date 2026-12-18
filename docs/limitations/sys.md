@@ -3,6 +3,18 @@
 The module exposes only the attributes listed below; every other `sys.*`
 access raises `AttributeError`.
 
+## Stack capture
+
+Monty adds `sys.capture_stack()`. It returns the active task's most recent
+32 Python frames, ordered from outermost to innermost. Each entry is a
+`(filename, function, start, end)` tuple. The last two fields are UTF-8 byte
+offsets into the source, with an exclusive end. A missing location has an
+empty filename and zero offsets. Only the basename is visible. Both names
+are limited to 128 UTF-8 bytes each.
+
+The result contains no live frames, arguments, local variables or source text.
+Other tasks and the host's stack are outside its scope.
+
 ## Attributes
 
 - `sys.version` — the string `"3.15.2 (Monty)"`.

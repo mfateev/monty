@@ -1,8 +1,7 @@
 //! Implementation of the `sys` module.
 //!
-//! `sys` is attribute-only in production builds: every name below is a
-//! constant fixed at module creation, since the sandbox has no interpreter
-//! state a program is allowed to reach. What Monty exposes is limited to
+//! `capture_stack` returns plain source locations without exposing live frames.
+//! The attributes are limited to
 //! values that are true *of Monty* — the Python version it targets, the
 //! properties of the `f64` it stores floats in, the Unicode range, and the
 //! fact that it has no install tree, no `__pycache__` and no command line.
@@ -18,15 +17,13 @@
 use smallvec::SmallVec;
 
 #[cfg(feature = "test-hooks")]
+use crate::exception_private::{ExcType, ExcTypeExt};
 use crate::{
     args::ArgValues,
-    exception_private::{ExcType, ExcTypeExt, RunResult},
-    modules::ModuleFunctions,
-};
-use crate::{
     bytecode::VM,
+    exception_private::RunResult,
     intern::StaticStrings,
-    modules::StandardLib,
+    modules::{ModuleFunctions, StandardLib},
     types::{List, Module, NamedTuple, Tuple, long_int::INT_MAX_STR_DIGITS},
     value::{EitherStr, Marker, Value},
 };
@@ -53,19 +50,18 @@ const MAXSIZE: i64 = i64::MAX;
 /// `sys.maxunicode` — the largest code point, `U+10FFFF`.
 const MAXUNICODE: i64 = 0x0010_FFFF;
 
-/// Functions exposed by the `sys` module under the `test-hooks` feature.
-///
-/// Production builds keep `sys` attribute-only; this enum exists so fixtures
-/// (and only fixtures) can call back into Monty internals that production
-/// sandbox code must never reach.
-#[cfg(feature = "test-hooks")]
-#[monty_macros::explicit_discriminants(checksum = 0x93cf_5b81_e7e9_9376)]
+/// Functions exposed by the `sys` module.
+#[monty_macros::explicit_discriminants(checksum = 0x0420_87a7_2375_9e55)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, serde::Serialize, serde::Deserialize)]
 #[strum(serialize_all = "lowercase")]
 pub(crate) enum SysFunctions {
     /// `sys.setrecursionlimit(n)` — tightens the live recursion ceiling to
     /// `n`. Only allows lowering; attempting to raise raises `ValueError`.
+    #[cfg(feature = "test-hooks")]
     Setrecursionlimit = 0,
+    /// Source ranges for the running task, without live frame objects.
+    #[strum(serialize = "capture_stack")]
+    CaptureStack = 1,
 }
 
 /// Creates the `sys` module.
@@ -159,6 +155,12 @@ pub fn create_module(vm: &mut VM<'_>) -> Module {
     // sys.stdout / sys.stderr - markers for standard output/error
     module.set_attr(StaticStrings::Stdout, Value::Marker(Marker(StaticStrings::Stdout)), vm);
     module.set_attr(StaticStrings::Stderr, Value::Marker(Marker(StaticStrings::Stderr)), vm);
+
+    module.set_attr(
+        StaticStrings::CaptureStack,
+        Value::ModuleFunction(ModuleFunctions::Sys(SysFunctions::CaptureStack)),
+        vm,
+    );
 
     // Test-only callables — see the module-level docs and the
     // [`test-hooks`] feature gate.
@@ -311,13 +313,29 @@ fn builtin_module_names(vm: &VM<'_>) -> Value {
 }
 
 /// Dispatches a `sys` module function call.
-///
-/// Only present under the `test-hooks` feature — production builds register
-/// no callables on the `sys` module, so this dispatcher would have nothing
-/// to do.
-#[cfg(feature = "test-hooks")]
 pub(super) fn call(vm: &mut VM<'_>, function: SysFunctions, args: ArgValues) -> RunResult<Value> {
     match function {
+        SysFunctions::CaptureStack => {
+            args.check_zero_args("sys.capture_stack", vm.heap)?;
+            // Bound both allocation and copying even for huge identifiers.
+            let text = |s: &str| Value::from_str(&s[..s.floor_char_boundary(128)], vm.heap);
+            let frames = vm
+                .stack_locations()
+                .map(|(file, name, start, end)| {
+                    Tuple::allocate(
+                        smallvec::smallvec![
+                            text(file),
+                            text(name),
+                            Value::Int(i64::from(start)),
+                            Value::Int(i64::from(end))
+                        ],
+                        vm.heap,
+                    )
+                })
+                .collect();
+            Ok(List::allocate(frames, vm.heap))
+        }
+        #[cfg(feature = "test-hooks")]
         SysFunctions::Setrecursionlimit => setrecursionlimit(vm, args),
     }
 }

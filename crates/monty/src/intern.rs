@@ -787,6 +787,8 @@ pub enum StaticStrings {
     Capitalize,
     /// Kwarg name `capitals` — `decimal.Context()`.
     Capitals,
+    /// `sys.capture_stack()` function.
+    CaptureStack,
     /// Kwarg name `case_sensitive` — `Path.glob(case_sensitive=...)`.
     CaseSensitive,
     /// `str.casefold()` method.
