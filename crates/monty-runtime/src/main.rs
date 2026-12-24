@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use monty_types::TypeCheckingFormat;
 
 mod debug_subprocess;
+mod patch_snapshot;
 #[cfg(feature = "standalone")]
 mod run;
 mod subprocess;
@@ -128,6 +129,9 @@ enum Command {
     },
     /// Run one debugger session in a crash-isolated worker.
     DebugSubprocess,
+    /// Transform a trusted snapshot without executing it. Read one JSON
+    /// specification line followed by raw dump bytes, write a raw dump.
+    PatchSnapshot,
 }
 
 impl Cli {
@@ -228,6 +232,15 @@ impl Cli {
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
+    if matches!(cli.subcommand.as_ref(), Some(Command::PatchSnapshot)) {
+        return if let Some(flag) = cli.subprocess_conflict() {
+            eprintln!("error: `patch-snapshot` cannot be combined with {flag}");
+            ExitCode::FAILURE
+        } else {
+            subprocess::on_worker_stack(patch_snapshot::run)
+        };
+    }
+
     if matches!(cli.subcommand.as_ref(), Some(Command::DebugSubprocess)) {
         return if let Some(flag) = cli.subprocess_conflict() {
             eprintln!("error: `debug-subprocess` cannot be combined with {flag}");
@@ -255,12 +268,11 @@ fn run_standalone(cli: Cli) -> ExitCode {
     run::run(cli)
 }
 
-/// Without `standalone` this binary is a worker and nothing else. The flags still
-/// parse — the `subprocess` conflict check reads them — so the refusal has to
-/// happen here rather than in clap.
+/// Worker commands still parse the flags to check for conflicts. Reject a
+/// standalone invocation here when the interactive CLI is absent.
 #[cfg(not(feature = "standalone"))]
 fn run_standalone(_cli: Cli) -> ExitCode {
-    eprintln!("error: this build runs `monty subprocess` only — rebuild with the `standalone` feature for the CLI");
+    eprintln!("error: rebuild with the `standalone` feature to run Python files, commands or the REPL");
     ExitCode::FAILURE
 }
 

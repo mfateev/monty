@@ -30,11 +30,19 @@ hello world
 ## Features
 
 - `standalone` (default) — the `monty <file>` / `-c` / REPL path and its
-  terminal stack (`rustyline`, `anstream`, `anstyle`). Without it the binary
-  serves `monty subprocess` alone, which is all a pool ever spawns; the flags
-  still parse, but anything other than `subprocess` is refused.
+  mounts and terminal stack. Builds without this feature still support
+  `monty subprocess`, `monty debug-subprocess` and `monty patch-snapshot`.
 - `telemetry` — see below. Implies `standalone`, since it only instruments that
   path.
+
+## Snapshot replacement
+
+`monty patch-snapshot` accepts one JSON line containing `old_source`,
+`new_source`, an optional imported `module` name and optional `locals`, then
+the raw bytes of a trusted suspended dump. It writes the replacement dump
+to stdout. The command implements the Rust `monty::patch_snapshot_with_locals`
+API and never executes the supplied code. Exit status 3 means the snapshot
+or replacement was rejected.
 
 ## Observability
 

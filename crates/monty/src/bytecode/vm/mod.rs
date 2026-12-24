@@ -27,7 +27,7 @@ mod recursion;
 mod scheduler;
 mod snapshot_dump;
 
-use std::{hint::cold_path, mem, sync::Arc};
+use std::{collections::BTreeMap, hint::cold_path, mem, sync::Arc};
 
 pub(crate) use attr::PendingLookupEffect;
 pub(crate) use call::CallResult;
@@ -75,6 +75,7 @@ use crate::{
     py_value::PyValue,
     run::{Program, SessionTables, VmEnv},
     run_progress::DebugFrame,
+    snapshot_patch::LocalLayout,
     types::{
         Dict, PyTrait, SessionRandom,
         file::{
@@ -787,6 +788,145 @@ pub struct VMSnapshot {
 }
 
 impl VMSnapshot {
+    /// Move each saved return address and the opcode that produced it. The
+    /// latter is stored on the callee, or on the task for its innermost frame.
+    pub(crate) fn relocate(&mut self, target: Option<FunctionId>, offsets: &BTreeMap<usize, usize>) -> Option<()> {
+        fn relocate_stack<'a>(
+            frames: impl Iterator<Item = (Option<FunctionId>, &'a mut usize, &'a mut Option<u32>)>,
+            instruction_ip: &mut usize,
+            target: Option<FunctionId>,
+            offsets: &BTreeMap<usize, usize>,
+        ) -> Option<()> {
+            let mut caller: Option<(usize, usize)> = None;
+            for (id, ip, call_offset) in frames {
+                if let (Some((old, new)), Some(site)) = (caller.take(), call_offset) {
+                    let distance = old.checked_sub(*site as usize)?;
+                    *site = u32::try_from(new.checked_sub(distance)?).ok()?;
+                }
+                if id == target && *ip != 0 {
+                    let next = *offsets.get(ip)?;
+                    caller = Some((*ip, next));
+                    *ip = next;
+                }
+            }
+            if let Some((old, new)) = caller {
+                *instruction_ip = new.checked_sub(old.checked_sub(*instruction_ip)?)?;
+            }
+            Some(())
+        }
+
+        let frames = self
+            .frames
+            .iter_mut()
+            .map(|f| (f.function_id, &mut f.ip, &mut f.call_offset));
+        relocate_stack(frames, &mut self.instruction_ip, target, offsets)?;
+        for task in self.scheduler.suspended_tasks_mut() {
+            let frames = task
+                .frames
+                .iter_mut()
+                .map(|f| (f.function_id, &mut f.ip, &mut f.call_offset));
+            relocate_stack(frames, &mut task.instruction_ip, target, offsets)?;
+        }
+        Some(())
+    }
+
+    /// Recompute the public request position after replacing bytecode. A
+    /// futures request reports the main task even when another task ran last.
+    pub(crate) fn suspended_position(&self, interns: &Interns, module: &Code, main: bool) -> Option<SourceRange> {
+        let position = |id, ip| {
+            let range = frame_code(interns, module, id).location_for_offset(ip)?.range();
+            Some(SourceRange::new(
+                interns.get_filename(range.filename),
+                range.start_byte,
+                range.end_byte,
+            ))
+        };
+        if main
+            && let Some(task) = self.scheduler.main_task()
+            && let Some((frame, callers)) = task.frames.split_last()
+        {
+            return position(frame.function_id, task.instruction_ip)
+                .or_else(|| position(callers.last()?.function_id, frame.call_offset? as usize));
+        }
+        let (frame, callers) = self.frames.split_last()?;
+        position(frame.function_id, self.instruction_ip)
+            .or_else(|| position(callers.last()?.function_id, frame.call_offset? as usize))
+    }
+
+    /// Rebuild only the local portions of each stack. Live operands,
+    /// exception state and callee stacks retain their order even on shrink.
+    pub(crate) fn remap_locals(
+        &mut self,
+        function: FunctionId,
+        layout: &LocalLayout<'_>,
+        code: &Code,
+        heap: &mut TrackedHeap,
+    ) -> Option<()> {
+        let delta = usize::from(layout.size).checked_signed_diff(layout.old_size)?;
+        let mut remap =
+            |stack: &mut Vec<Value>, id, ip: usize, base: &mut usize, count: &mut u16, shift: &mut isize| {
+                *base = base.checked_add_signed(*shift)?;
+                u32::try_from(*base).ok()?;
+                if id == Some(function) {
+                    if usize::from(*count) != layout.old_size {
+                        return None;
+                    }
+                    *shift = shift.checked_add(delta)?;
+                    let range = *base..base.checked_add(layout.old_size)?;
+                    let position = if ip == 0 {
+                        None
+                    } else {
+                        Some(code.location_for_offset(ip - 1)?.range().start_byte)
+                    };
+                    let new = layout.remap(stack.get_mut(range.clone())?, position, &heap.heap);
+                    for old in stack.splice(range, new) {
+                        old.drop_with(heap);
+                    }
+                    *count = layout.size;
+                }
+                Some(())
+            };
+        let mut shift = 0;
+        for f in &mut self.frames {
+            remap(
+                &mut self.stack,
+                f.function_id,
+                f.ip,
+                &mut f.stack_base,
+                &mut f.locals_count,
+                &mut shift,
+            )?;
+        }
+        for task in self.scheduler.suspended_tasks_mut() {
+            shift = 0;
+            for f in &mut task.frames {
+                remap(
+                    &mut task.stack,
+                    f.function_id,
+                    f.ip,
+                    &mut f.stack_base,
+                    &mut f.locals_count,
+                    &mut shift,
+                )?;
+            }
+        }
+        Some(())
+    }
+
+    /// Body, next instruction and globals dict for every live activation. The current task's
+    /// frames live on the VM, while the other tasks own their parked stacks.
+    pub(crate) fn resume_points(&self) -> impl Iterator<Item = (Option<FunctionId>, usize, Option<HeapId>)> {
+        self.frames
+            .iter()
+            .map(|frame| (frame.function_id, frame.ip, frame.namespace.as_deref()))
+            .chain(
+                self.scheduler
+                    .suspended_frames()
+                    .map(|frame| (frame.function_id, frame.ip, frame.namespace.as_deref())),
+            )
+            .map(|(id, ip, namespace)| (id, ip, namespace.and_then(FrameNamespace::dict_globals)))
+    }
+
     /// Discards the in-flight execution state of a snapshot that will never be
     /// restored, releasing every heap reference it holds (operand and exception
     /// stacks, scheduler tasks, pending resume effects). Only unfinished

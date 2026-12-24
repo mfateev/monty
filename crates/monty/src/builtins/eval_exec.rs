@@ -10,13 +10,13 @@ use ruff_text_size::TextSize;
 
 use crate::{
     args::{ArgValues, FromArgs, Signature},
-    bytecode::{CallResult, Compiler, FrameGlobals, FrameNamespace, MissingNames, VM},
+    bytecode::{CallResult, Code, Compiler, FrameGlobals, FrameNamespace, MissingNames, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult, SimpleException},
     expressions::{Identifier, Node},
     function::Function,
     heap::{DropGuard, HeapData, HeapId},
-    intern::{CompileInterns, FunctionId, StaticStrings},
+    intern::{CompileInterns, FunctionId, StaticStrings, StringId},
     name_map::NameMap,
     parse::{
         CodeRange, ParseError, ParsedModule, parse_expression_with_interner, parse_module_with_filename_id,
@@ -343,23 +343,7 @@ fn compile_snippet<'h>(
         SnippetSource::Eval | SnippetSource::Exec => e.into_run_error(source),
     })?;
 
-    let position = CodeRange {
-        filename: filename_id,
-        start_byte: 0,
-        end_byte: u32::try_from(source.len()).unwrap_or(u32::MAX),
-    };
-    let function = Function::new(
-        Identifier::new(overlay.intern_static(StaticStrings::Module), position),
-        Signature::default(),
-        0,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        0,
-        false,
-        code,
-    );
+    let function = snippet_function(&mut overlay, filename_id, source, code);
     let index = overlay.functions_len();
     let func_id = u16::try_from(index).map(FunctionId::from_index).map_err(|_| {
         SimpleException::new_msg(
@@ -370,6 +354,33 @@ fn compile_snippet<'h>(
 
     overlay.push_function(function);
     Ok((func_id, overlay))
+}
+
+/// Wrap a compiled snippet or imported file in the synthetic module function.
+/// A replacement file must use the same representation as the original import.
+pub(crate) fn snippet_function(
+    overlay: &mut CompileInterns<'_>,
+    filename_id: StringId,
+    source: &str,
+    code: Code,
+) -> Function {
+    let position = CodeRange {
+        filename: filename_id,
+        start_byte: 0,
+        end_byte: u32::try_from(source.len()).unwrap_or(u32::MAX),
+    };
+    Function::new(
+        Identifier::new(overlay.intern_static(StaticStrings::Module), position),
+        Signature::default(),
+        0,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        false,
+        code,
+    )
 }
 
 /// The snippet's text: a `str`, or `bytes` decoded as UTF-8.

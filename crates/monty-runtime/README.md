@@ -59,6 +59,22 @@ An unseeded `random` draw uses system entropy.
 Rust embedders can change these defaults with `MontyRun::with_os_policy`; the CLI only exposes the sleep limits.
 `os.urandom()` raises `NotImplementedError` (or `RuntimeError` under `--mount`) because the CLI has no handler for it.
 
+## Restoring a snapshot on edited source
+
+`monty patch-snapshot` reads one line of JSON followed by the raw bytes of a trusted suspended dump
+on standard input. Close the pipe after writing the dump. A successful operation writes only the new
+dump to standard output. It never runs Python. An incompatible replacement exits with status 3 and
+writes a diagnostic to standard error. Other failures, such as a broken pipe, are separate errors.
+
+```json
+{"module":"orders","old_source":"def f():\n    return quote()","new_source":"def f():\n    fee = 5\n    return quote()","locals":[{"name":"fee","after":20,"value":0}]}
+```
+
+Omit `module` for a script or REPL feed. Both source fields contain the entire compilation unit.
+The optional `locals` list sets scalar defaults for newly introduced function locals. The optional
+`after` field restricts a default to frames suspended at or beyond a UTF-8 byte offset in the new source.
+Only supply authentic dumps and authorized replacement code.
+
 ## Worker mode
 
 `monty subprocess` runs the binary as a wire-protocol worker: framed protobuf

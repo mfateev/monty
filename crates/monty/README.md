@@ -107,7 +107,7 @@ The dump includes the interpreter state and the supplied script name, type-check
 Published releases with the same dump version can read and resume each other's dumps.
 This guarantee does not extend to unreleased Git revisions.
 A release that breaks compatibility in either direction uses a new dump version, even if it is a patch release.
-Current builds write dump format 18 and load formats 13–18, upgrading older state as needed:
+This fork writes dump format 19 and loads formats 13–19, upgrading older state as needed.
 
 ```rust
 use monty::{Dump, MontyRepl, Session, SessionRef, dump};
@@ -125,12 +125,54 @@ let result = restored.feed_run("x + 1", vec![], PrintWriter::Stdout).unwrap();
 assert_eq!(result, MontyObject::int(42));
 ```
 
-`MontyRun` and `RunProgress` have no dump format of their own, but both implement `serde::Serialize`/`Deserialize`, so a host that wants to cache compiled code or a paused run can serialize them with whatever format it already uses.
+Use `SessionRef::Running` for a paused one-shot run. Both `MontyRun` and `RunProgress` also implement
+`serde::Serialize` and `serde::Deserialize` for hosts that provide their own format.
 
 For both `Dump::load` and direct serde deserialization, the caller must establish that the bytes are unmodified output from a trusted, compatible Monty producer.
 Monty does not authenticate snapshots or fully validate their contents.
 Invalid snapshots have no correctness or availability guarantees: loading or using them may panic, abort, hang, or produce incorrect results.
 Successful decoding is not evidence of authenticity or validity.
+
+### Resuming on replacement source
+
+[`patch_snapshot`] takes a trusted dump and the complete old and new source of a single compilation unit.
+Pass `None` for the current script or REPL feed, or a dotted import name such as `Some("shop.orders")`
+for an initialized file module. The returned dump still holds the original pending request and call ID.
+Supply its result exactly once. Patching runs no Python and needs no history of earlier calls.
+
+```rust
+use monty::{Dump, MontyRun, Session, SessionRef, dump, patch_snapshot};
+use monty_types::{CompileOptions, MontyObject, PrintWriter, ResourceTracker};
+
+let old = "paid = 30\nfee = quote()\npaid + fee";
+let new = "paid = 30\npaid += 10\nfee = quote()\npaid - fee";
+let runner = MontyRun::new(old.to_owned(), "order.py", vec!["quote".to_owned()], CompileOptions::default()).unwrap();
+let host = MontyObject::function("quote", None);
+let waiting = runner.start(vec![host], ResourceTracker::default(), PrintWriter::Stdout).unwrap();
+let saved = dump("order.py", None, &[], SessionRef::Running(&waiting)).unwrap();
+let patched = patch_snapshot(&saved, None, old, new).unwrap();
+let Session::Running(progress) = Dump::load(&patched).unwrap().state else { panic!() };
+let call = progress.into_function_call().unwrap();
+let done = call.resume(MontyObject::int(5), PrintWriter::Stdout).unwrap();
+assert_eq!(done.into_complete().unwrap(), MontyObject::int(25));
+# waiting.into_function_call().unwrap().resume(MontyObject::int(5), PrintWriter::Stdout).unwrap();
+```
+
+The saved run skips the inserted `paid += 10` and uses the new subtraction. A fresh run would return 35
+for the same quote. You can edit whole statements before and after the suspension in one active script,
+function or method. Each task must be able to locate its unchanged statement, including any enclosing
+compound statement. Monty rejects ambiguous matches. Ordinary function locals follow their names across
+slot changes. Removed locals release their references. New locals start unbound, so reading one before
+assignment raises `UnboundLocalError`. Use [`patch_snapshot_with_locals`] to supply scalar values for new
+names in suspended frames. [`SnapshotLocal::after`] can restrict an initializer to frames past a specific
+UTF-8 byte offset in the replacement source. Fresh calls and unstarted coroutines run normally.
+
+The compiler preserves function IDs. Changing a signature, a closure layout or a pending instruction
+can invalidate the patch. Monty rejects edits to generator bodies and sessions with
+type-checking state or source breakpoints. On [`SnapshotPatchError`] the original bytes remain available
+for ordinary restore.
+
+### Async calls and imports
 
 Async host functions are supported too: `FunctionCall::resume_pending` continues execution with a pending future the sandboxed code can `await`; when all tasks are blocked, execution yields `RunProgress::ResolveFutures` for the host to supply results. When `FunctionCall::allow_eager_await` is true the call is awaited immediately and no other task can run, so a host that already has the result can pass it to `FunctionCall::resume_eager` and skip the `ResolveFutures` round trip. `OsCall::allow_eager_await` says the same of an `asyncio.sleep` the host has already waited out.
 

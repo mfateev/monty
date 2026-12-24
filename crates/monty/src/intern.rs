@@ -3835,7 +3835,19 @@ impl Interns {
         })
     }
 
-    /// Mutates every committed function. Only a dump upgrade may call this:
+    /// Functions in compiler emission order, including generated bodies.
+    pub(crate) fn functions(&self) -> impl ExactSizeIterator<Item = &Function> {
+        (0..self.functions.len()).map(|index| self.functions[index].as_ref())
+    }
+
+    /// Replace validated bodies in place so saved IDs and heap references stay valid.
+    pub(crate) fn replace_functions(&mut self, first: usize, functions: Vec<Function>) {
+        for (offset, function) in functions.into_iter().enumerate() {
+            self.functions.update(first + offset, |slot| **slot = function);
+        }
+    }
+
+    /// Mutates every committed function. Only a suspended session may do this:
     /// a running session borrows function code from these entries.
     pub(crate) fn for_each_function_mut(&mut self, mut f: impl FnMut(&mut Function)) {
         self.functions.for_each_mut(|function| f(function));
@@ -3848,6 +3860,12 @@ impl Interns {
             .checked_sub(FILE_SOURCE_ID_BASE)
             .and_then(|index| self.file_sources.get(index))
             .map(|file| &*file.source)
+    }
+
+    /// Retain the import's filename identity and path for tracebacks after a patch.
+    pub(crate) fn replace_file_source(&mut self, filename: StringId, source: Arc<str>) {
+        self.file_sources
+            .update(filename.index() - FILE_SOURCE_ID_BASE, |file| file.source = source);
     }
 
     /// Compares character and byte lengths, using the cached count when available.

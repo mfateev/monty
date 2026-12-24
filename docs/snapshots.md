@@ -424,6 +424,52 @@ by reference, and [`Dump::load`](api/rust/monty.md#dump), which returns the sess
 Through `monty-pool` it is [`Checkout::dump`](api/rust/monty-pool.md#checkout) and [`Checkout::restore`](api/rust/monty-pool.md#checkout).
 See the [Rust quickstart](quickstart/rust.md#serialization).
 
+### Resuming on changed source
+
+The in-process Rust function `monty::patch_snapshot(&bytes, module, old_source, new_source)` returns a new dump
+without running Python or replaying earlier calls. Supply the exact saved source and the complete replacement.
+Use `None` for the suspended script or REPL feed and `Some("orders")` for a loaded file module named `orders`.
+
+Suppose the original script calls `a()`, `b()`, then `c()` on separate lines. It saves a snapshot while
+`b()` is pending. The replacement inserts `ab()` between `a()` and `b()`. Restoring the patched dump
+presents the same pending `b()` with its original call ID. Supply its result once and the run continues
+to `c()`. A fresh run executes all four calls. Any values already computed remain as saved.
+If you insert an assignment before the suspension, the resumed run will have skipped that assignment too.
+
+You can insert, remove or edit whole statements before and after a suspension in one active body.
+Each task resumes at its own saved statement. An insertion between two tasks' positions will run for
+the task still before it. Keep each suspended statement unchanged and identifiable. A second identical
+`b()` can make the match ambiguous. If a call is inside a loop, the loop counts as one statement.
+Moving a pending call into a new conditional also changes the statement. Function identities and closure
+layouts must remain compatible. Monty returns `SnapshotPatchError` when it cannot
+establish compatibility. The original dump remains usable. The [snapshot trust](#snapshot-trust) requirements
+apply to both dumps, and the host must authorize the replacement code.
+
+Monty moves ordinary function locals by name. If a new assignment to `fee` moves `paid` to a different
+slot, the saved value of `paid` moves with it. Shared objects keep their identity. Removed names release
+their references. New names start unbound and reading one before assignment raises `UnboundLocalError`.
+
+For example, suppose a function now computes `discount = eligible()` before a saved call. The host can
+choose an initial value for frames that have already passed this assignment.
+
+```rust
+let assignment = "discount = eligible()";
+let end = new_source.find(assignment).unwrap() + assignment.len();
+let initial = monty::SnapshotLocal {
+    name: "discount".to_owned(),
+    value: monty::SnapshotValue::Bool(false),
+    after: Some(u32::try_from(end).unwrap()),
+};
+let updated = monty::patch_snapshot_with_locals(&bytes, None, old_source, new_source, &[initial])?;
+```
+
+`after` is a UTF-8 byte offset in the full replacement source. Monty compares it with the start of
+each suspended expression. This tests source position only. The host decides when that comparison
+describes the intended control flow. Use `None` for every suspended activation of the edited function.
+New calls and coroutines that have yet to start always run their own assignments. Initializers accept
+booleans, signed 64-bit integers, floating-point numbers, strings and `None`. They cannot evaluate code
+or overwrite a name that existed in the old function.
+
 ## Uses
 
 - **Long-running agents.** Suspend at a tool call, persist the blob, resume when the tool answers, possibly on a

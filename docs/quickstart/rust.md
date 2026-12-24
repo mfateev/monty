@@ -448,8 +448,9 @@ A host driving the interpreter directly must count suspensions and call `abort` 
 
 ### Serialization
 
-The free function `monty::dump` serializes a session — idle between feeds ([`SessionRef::Idle`](../api/rust/monty.md#sessionref)) or suspended mid-run
-([`SessionRef::Suspended`](../api/rust/monty.md#sessionref)) — together with its script name and type-check state.
+The free function `monty::dump` serializes a session together with its script name and type-check state.
+Use [`SessionRef::Idle`](../api/rust/monty.md#sessionref) between feeds, `SessionRef::Suspended` during a REPL feed
+or `SessionRef::Running` for a suspended one-shot run.
 [`Dump::load`](../api/rust/monty.md#dump) restores it, in the same process or a different one.
 Both this method and direct serde deserialization require unmodified bytes from a trusted, compatible Monty producer.
 The caller must establish provenance and integrity; invalid snapshots have no correctness or availability guarantees.
@@ -470,6 +471,13 @@ let Session::Idle(mut restored) = Dump::load(&bytes).unwrap().state else { panic
 let result = restored.feed_run("x + 2", vec![], PrintWriter::Stdout).unwrap();
 assert_eq!(result, MontyObject::int(42));
 ```
+
+To edit complete statements before or after a suspended statement, call
+`monty::patch_snapshot(&bytes, None, old_source, new_source)` and pass the returned bytes to `Dump::load`.
+The saved run skips edits before its current position. Use the imported module name in place of `None` to patch a file
+module. Ordinary local variables keep their saved values by name. Use `monty::patch_snapshot_with_locals`
+for explicit defaults on new variables. The [snapshot guide](../snapshots.md#resuming-on-changed-source)
+describes compatibility and pending calls.
 
 ### Other pieces
 

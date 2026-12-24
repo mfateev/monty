@@ -20,9 +20,9 @@ path = "src/main.rs"
 [features]
 default = ["standalone"]
 debug-trace = ["monty/debug-trace"]
-# The standalone CLI (`run.rs`) and its terminal stack. Drop it to build the
-# worker `monty subprocess` alone, which is all a pool ever spawns.
-standalone = ["dep:anstream", "dep:anstyle", "dep:rustyline"]
+# The standalone CLI (`run.rs`), its mounts and terminal stack. The worker
+# and the offline snapshot command can run without these dependencies.
+standalone = ["dep:anstream", "dep:anstyle", "dep:monty-fs", "dep:rustyline"]
 # CLI spans to Logfire. Off by default: its exporter links MBs of TLS that
 # `monty subprocess` — which never exports — would otherwise carry.
 telemetry = ["standalone", "dep:logfire", "dep:tracing"]
@@ -37,11 +37,12 @@ clap = { workspace = true }
 # The standalone CLI owns process-level telemetry configuration.
 logfire = { workspace = true, features = ["export-http-protobuf"], optional = true }
 monty = { workspace = true }
-monty-fs = { workspace = true }
+monty-fs = { workspace = true, optional = true }
 monty-alloc = { workspace = true, features = ["exit-code"] }
 monty-proto = { workspace = true, features = ["worker"] }
 monty-type-checking = { workspace = true }
 monty-types = { workspace = true, features = ["tzdb"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 rustyline = { version = "19", optional = true }
 # Only the `run monty` span's deferred field; goes with `logfire`.

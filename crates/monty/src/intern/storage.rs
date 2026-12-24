@@ -37,14 +37,19 @@ impl<T> Entries<T> {
         (0..self.len()).map(|index| &self[index])
     }
 
-    /// Mutates every entry in ID order; only a dump upgrade, which owns the tables, needs this.
+    /// Edit a committed slot only while exclusively owning the suspended tables.
+    pub(super) fn update(&mut self, index: usize, f: impl FnOnce(&mut T)) {
+        let mut entry = self
+            .0
+            .entry(HeapId::from_index(index))
+            .expect("committed entries are live");
+        f(entry.get_mut());
+    }
+
+    /// Mutates every entry in ID order during a dump upgrade.
     pub(super) fn for_each_mut(&mut self, mut f: impl FnMut(&mut T)) {
         for index in 0..self.len() {
-            let mut entry = self
-                .0
-                .entry(HeapId::from_index(index))
-                .expect("committed entries are live");
-            f(entry.get_mut());
+            self.update(index, &mut f);
         }
     }
 }

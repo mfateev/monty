@@ -6,7 +6,7 @@
 
 mod location_table;
 
-use std::ops::Not;
+use std::{ops::Not, ptr};
 
 use crate::{intern::StringId, parse::CodeRange, value::Value};
 
@@ -73,6 +73,15 @@ pub(crate) struct TraceStatement {
 }
 
 impl Code {
+    /// Only the function's namespace occupies the stack. Name metadata can
+    /// also describe dictionary globals used by a module or its annotations.
+    pub(crate) fn same_locals(&self, original: &Self, size: usize) -> bool {
+        self.local_names
+            .iter()
+            .take(size)
+            .eq(original.local_names.iter().take(size))
+    }
+
     /// Creates an empty code object for tests that only need VM context.
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
@@ -221,6 +230,33 @@ impl Code {
             .location_table
             .partition_point(|entry| entry.bytecode_offset <= offset_u32);
         after.checked_sub(1).map(|index| &self.location_table[index])
+    }
+
+    /// Find the same instruction boundary in a recompiled, unchanged statement.
+    /// One expression may own several instruction runs (for instance a call
+    /// followed by an await). Require the same occurrence and instruction bytes
+    /// within that run. Offsets before the statement may change arbitrarily.
+    pub(crate) fn relocated_ip(&self, ip: usize, replacement: &Self, range: CodeRange) -> Option<usize> {
+        let active = self.location_for_offset(ip.checked_sub(1)?)?;
+        let mut candidates = replacement.location_table.iter().filter(|entry| entry.range == range);
+        let mut destination = None;
+        for entry in self.location_table.iter().filter(|entry| entry.range == active.range) {
+            let candidate = candidates.next()?;
+            if ptr::eq(entry, active) {
+                destination = Some(candidate);
+            }
+        }
+        if candidates.next().is_some() {
+            return None;
+        }
+        let destination = destination?;
+        let start = active.bytecode_offset as usize;
+        let next_start = destination.bytecode_offset as usize;
+        let next_ip = next_start.checked_add(ip - start)?;
+        (next_ip < replacement.bytecode.len()
+            && ptr::eq(replacement.location_for_offset(next_ip - 1)?, destination)
+            && self.bytecode.get(start..ip)? == replacement.bytecode.get(next_start..next_ip)?)
+        .then_some(next_ip)
     }
 
     /// Visits every source range in the location table, for a dump upgrade that rebases positions.

@@ -39,10 +39,16 @@ const WORKER_STACK_SIZE: usize = 16 * 1024 * 1024;
 ///
 /// `prewarm_type_checker` selects [`Worker::with_prewarmed_type_checker`].
 pub(crate) fn run(prewarm_type_checker: bool) -> ExitCode {
+    on_worker_stack(move || serve(prewarm_type_checker))
+}
+
+/// Recompiling a saved program needs the same native stack as compiling it
+/// in the regular worker, including on hosts with a smaller main thread.
+pub(crate) fn on_worker_stack(job: impl FnOnce() -> ExitCode + Send + 'static) -> ExitCode {
     thread::Builder::new()
         .name("monty-worker".to_owned())
         .stack_size(WORKER_STACK_SIZE)
-        .spawn(move || serve(prewarm_type_checker))
+        .spawn(job)
         .expect("failed to spawn the worker thread")
         .join()
         .unwrap_or(ExitCode::from(101))

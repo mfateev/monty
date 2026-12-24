@@ -184,6 +184,16 @@ pub(crate) struct Scheduler {
 }
 
 impl Scheduler {
+    /// Include tasks parked on futures as well as tasks ready to run.
+    pub(super) fn suspended_frames(&self) -> impl Iterator<Item = &SerializedTaskFrame> {
+        self.tasks.values().flat_map(|task| &task.frames)
+    }
+
+    /// A parked stack is independent of the current VM's stack.
+    pub(super) fn suspended_tasks_mut(&mut self) -> impl Iterator<Item = &mut Task> {
+        self.tasks.values_mut()
+    }
+
     /// Creates the main task as current; it needs no queue entry to start executing.
     pub fn new() -> Self {
         let main_task_id = TaskId::default();

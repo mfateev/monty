@@ -1,6 +1,6 @@
 //! Compiler access to session tables, with private overlays for recoverable compilation.
 
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
 use ahash::AHashMap;
 use num_bigint::BigInt;
@@ -23,6 +23,8 @@ pub(crate) struct CompileInterns<'i> {
 /// An unpublished suffix of a session's tables, discarded unless compilation commits.
 #[derive(Debug, Default)]
 struct PendingInterns {
+    /// A suspended program can recompile a contiguous group in its original ID space.
+    function_base: Option<usize>,
     strings: Vec<InternedString>,
     string_ids: AHashMap<Arc<str>, StringId>,
     static_string_ids: AHashMap<StaticStrings, StringId>,
@@ -34,6 +36,24 @@ struct PendingInterns {
 }
 
 impl<'i> CompileInterns<'i> {
+    /// Give compiled references to functions (including nested functions) the
+    /// same IDs that the suspended frames and heap already use.
+    pub(crate) fn for_replacement(base: &'i Interns, first: usize) -> Self {
+        let mut overlay = Self::new(base);
+        overlay.pending.as_mut().unwrap().function_base = Some(first);
+        overlay
+    }
+
+    /// Publish only new literals. The caller must validate the replacement
+    /// functions before installing them in the existing slots.
+    pub(crate) fn finish_replacement(mut self) -> Vec<Function> {
+        let pending = self.pending.as_mut().unwrap();
+        assert!(pending.function_base.take().is_some());
+        let functions = mem::take(&mut pending.functions);
+        self.commit();
+        functions
+    }
+
     /// Reserves the next IDs without modifying the committed tables.
     pub(crate) fn new(base: &'i Interns) -> Self {
         assert!(!base.compiling.replace(true), "overlapping compilations");
@@ -53,6 +73,7 @@ impl<'i> CompileInterns<'i> {
     /// Publishes an overlay in provisional-ID order; direct compilation is already published.
     pub(crate) fn commit(mut self) {
         if let Some(pending) = &mut self.pending {
+            assert!(pending.function_base.is_none());
             for entry in pending.strings.drain(..) {
                 self.base.strings.push(entry);
             }
@@ -238,7 +259,12 @@ impl<'i> CompileInterns<'i> {
 
     /// Returns the next function ID, including unpublished functions.
     pub(crate) fn functions_len(&self) -> usize {
-        self.base.functions.len() + self.pending.as_ref().map_or(0, |pending| pending.functions.len())
+        match &self.pending {
+            Some(pending) => {
+                pending.function_base.unwrap_or_else(|| self.base.functions.len()) + pending.functions.len()
+            }
+            None => self.base.functions.len(),
+        }
     }
 
     /// Finds a known static tag without converting it back to text.

@@ -38,6 +38,7 @@ mod repl;
 mod resource_checks;
 mod run;
 mod run_progress;
+mod snapshot_patch;
 mod sorting;
 mod source_map;
 mod source_nesting;
@@ -68,5 +69,6 @@ pub use crate::{
     },
     run::MontyRun,
     run_progress::{Breakpoint, DebugFrame, FunctionCall, NameLookup, OsCall, ResolveFutures, RunProgress},
+    snapshot_patch::{SnapshotLocal, SnapshotPatchError, SnapshotValue, patch_snapshot, patch_snapshot_with_locals},
     source_nesting::source_within_nesting_bound,
 };

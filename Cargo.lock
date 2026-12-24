@@ -2610,6 +2610,7 @@ dependencies = [
  "monty-type-checking",
  "monty-types",
  "rustyline",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",

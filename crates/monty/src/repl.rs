@@ -37,6 +37,7 @@ use crate::{
         ConvertedExit, ExtFunctionResult, LookupScope, NameLookupResult, check_snapshot_from_converted,
         convert_frame_exit, resume_host_lookup, resume_vm, resume_with_result,
     },
+    snapshot_patch::{Patch, SnapshotPatchError},
     source_nesting::{parse_shallow, source_within_nesting_bound},
     types::Tuple,
     value::Value,
@@ -668,6 +669,33 @@ pub struct ReplStartError {
 }
 
 impl ReplProgress {
+    /// Patch the suspended feed and retain its new text for subsequent tracebacks.
+    pub(crate) fn patch_source(&mut self, patch: &Patch<'_>) -> Result<(), SnapshotPatchError> {
+        let main = matches!(self, Self::ResolveFutures(_));
+        let (snapshot, position) = match self {
+            Self::FunctionCall(ReplFunctionCall { snapshot, position, .. })
+            | Self::OsCall(ReplOsCall { snapshot, position, .. })
+            | Self::NameLookup(ReplNameLookup { snapshot, position, .. })
+            | Self::ResolveFutures(ReplResolveFutures { snapshot, position, .. }) => (snapshot, position),
+            Self::Complete { .. } => return Err(SnapshotPatchError::NotSuspended),
+        };
+        let ReplSnapshot {
+            repl,
+            executor,
+            vm_state,
+        } = snapshot;
+        let name = format!("<python-input-{}>", repl.next_input_id - 1);
+        patch.apply(executor, &mut repl.state, vm_state, &mut repl.heap, &name)?;
+        if let Some(range) = vm_state.suspended_position(&executor.tables.interns, &executor.program.module_code, main)
+        {
+            *position = range;
+        }
+        if patch.module.is_none() {
+            repl.sources.insert(name, Arc::clone(&executor.program.code));
+        }
+        Ok(())
+    }
+
     /// The session heap and the interns its values refer to, for a dump upgrade.
     /// While a snippet is in flight the executor holds the session's interns.
     pub(crate) fn heap_and_interns(&mut self) -> (&mut Heap, &mut Interns) {

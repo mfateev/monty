@@ -53,23 +53,57 @@ pub enum RunProgress {
 }
 
 impl RunProgress {
+    /// The program and saved execution, without consuming a pending call.
+    pub(crate) fn suspended_program(
+        &mut self,
+    ) -> Option<(
+        &mut Executor,
+        &mut SuspendedExecution,
+        &mut TrackedHeap,
+        &mut SourceRange,
+    )> {
+        match self {
+            Self::Breakpoint(Breakpoint { snapshot, position, .. })
+            | Self::FunctionCall(FunctionCall { snapshot, position, .. })
+            | Self::OsCall(OsCall { snapshot, position, .. })
+            | Self::NameLookup(NameLookup { snapshot, position, .. }) => Some((
+                &mut snapshot.executor,
+                &mut snapshot.vm_state,
+                &mut snapshot.heap,
+                position,
+            )),
+            Self::ResolveFutures(ResolveFutures {
+                executor,
+                vm_state,
+                heap,
+                position,
+                ..
+            }) => Some((executor, vm_state, heap, position)),
+            Self::Complete(_) => None,
+        }
+    }
+
+    /// Release the decoded copy after a snapshot transformation, including
+    /// on rejection. Aborting through the interpreter would execute Python.
+    pub(crate) fn abandon(self) {
+        let (vm_state, mut heap) = match self {
+            Self::Breakpoint(Breakpoint { snapshot, .. })
+            | Self::FunctionCall(FunctionCall { snapshot, .. })
+            | Self::OsCall(OsCall { snapshot, .. })
+            | Self::NameLookup(NameLookup { snapshot, .. }) => (snapshot.vm_state, snapshot.heap),
+            Self::ResolveFutures(ResolveFutures { vm_state, heap, .. }) => (vm_state, heap),
+            Self::Complete(_) => return,
+        };
+        let SuspendedExecution { mut state, snapshot } = vm_state;
+        snapshot.abandon(&mut state, &mut heap);
+        state.drop_with(&mut heap);
+    }
+
     /// The execution heap and its interns for a dump upgrade, or `None` once
     /// execution has completed.
     pub(crate) fn heap_and_interns(&mut self) -> Option<(&mut Heap, &mut Interns)> {
-        match self {
-            Self::Breakpoint(Breakpoint { snapshot, .. }) => {
-                Some((&mut snapshot.heap.heap, &mut snapshot.executor.tables.interns))
-            }
-            Self::FunctionCall(FunctionCall { snapshot, .. })
-            | Self::OsCall(OsCall { snapshot, .. })
-            | Self::NameLookup(NameLookup { snapshot, .. }) => {
-                Some((&mut snapshot.heap.heap, &mut snapshot.executor.tables.interns))
-            }
-            Self::ResolveFutures(ResolveFutures { heap, executor, .. }) => {
-                Some((&mut heap.heap, &mut executor.tables.interns))
-            }
-            Self::Complete(_) => None,
-        }
+        let (executor, _, heap, _) = self.suspended_program()?;
+        Some((&mut heap.heap, &mut executor.tables.interns))
     }
 
     /// Consumes the progress and returns the [`FunctionCall`] struct if this is a function call.
